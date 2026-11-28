@@ -39,12 +39,29 @@ const trafficToggle = document.getElementById("traffic-toggle") as HTMLInputElem
 const trafficToggleLabel = document.getElementById("traffic-toggle-label")!;
 const timePillsEl = document.getElementById("time-pills")!;
 const trafficNoteEl = document.getElementById("traffic-note")!;
+const hudEl = document.getElementById("hud")!;
+const sheetToggleBtn = document.getElementById("sheet-toggle")!;
+const sheetSummaryEl = document.getElementById("sheet-summary")!;
+const sheetChevronEl = document.getElementById("sheet-chevron")!;
+const mobileLatencyEl = document.getElementById("mobile-latency")!;
+
+const isMobileViewport = () => window.matchMedia("(max-width: 720px)").matches;
+
+function setMobileSheetExpanded(expanded: boolean): void {
+  hudEl.classList.toggle("expanded", expanded);
+  sheetToggleBtn.setAttribute("aria-expanded", String(expanded));
+  sheetChevronEl.textContent = expanded ? "Hide ▾" : "Details ▴";
+}
+
+sheetToggleBtn.addEventListener("click", () => {
+  setMobileSheetExpanded(!hudEl.classList.contains("expanded"));
+});
 
 // Initialize MapLibre with free, zero-API-key OpenFreeMap Positron vector basemap
 const map = new maplibregl.Map({
   container: "map",
-  center: [12.0, 55.6761],
-  zoom: 8.6,
+  center: isMobileViewport() ? [12.18, 55.62] : [12.0, 55.6761],
+  zoom: isMobileViewport() ? 7.9 : 8.6,
   style: "https://tiles.openfreemap.org/styles/positron",
 });
 
@@ -198,6 +215,13 @@ function applyGeojson(data: GeoJSON.FeatureCollection): void {
 worker.onmessage = (event: MessageEvent<WorkerResponse>) => {
   const msg = event.data;
 
+  if (msg.type === "progress") {
+    const pct = Math.min(100, Math.round((msg.loadedBytes / msg.totalBytes) * 100));
+    statusText.textContent = `Downloading Denmark graph… ${pct}%`;
+    mobileLatencyEl.textContent = `${pct}%`;
+    return;
+  }
+
   if (msg.type === "ready") {
     workerReady = true;
     spinner.hidden = true;
@@ -218,6 +242,7 @@ worker.onmessage = (event: MessageEvent<WorkerResponse>) => {
     statusRow.classList.remove("ready");
     statusRow.classList.add("error");
     statusText.textContent = `Error: ${msg.message}`;
+    mobileLatencyEl.textContent = "Error";
     return;
   }
 
@@ -228,6 +253,7 @@ worker.onmessage = (event: MessageEvent<WorkerResponse>) => {
     if (msg.geojson && msg.snap) {
       applyGeojson(msg.geojson as unknown as GeoJSON.FeatureCollection);
       metricTotal.textContent = `${roundTripMs.toFixed(1)} ms`;
+      mobileLatencyEl.textContent = `${roundTripMs.toFixed(0)} ms`;
       metricSolve.textContent = `${msg.stats.solveMs.toFixed(1)} ms`;
       metricContour.textContent = `${msg.stats.contourMs.toFixed(1)} ms`;
       metricNodes.textContent = msg.stats.settledNodes.toLocaleString();
@@ -235,6 +261,7 @@ worker.onmessage = (event: MessageEvent<WorkerResponse>) => {
     } else {
       applyGeojson({ type: "FeatureCollection", features: [] });
       metricTotal.textContent = "Out of range";
+      mobileLatencyEl.textContent = "No road";
       metricSolve.textContent = "—";
       metricContour.textContent = "—";
       metricNodes.textContent = "0";
@@ -311,8 +338,15 @@ PRESETS.forEach((city, idx) => {
   btn.addEventListener("click", () => {
     clearActivePreset();
     btn.classList.add("active");
-    map.easeTo({ center: [city.lon, city.lat], zoom: city.zoom, duration: 500 });
+    map.easeTo({
+      center: [city.lon, city.lat],
+      zoom: isMobileViewport() ? Math.max(7.6, city.zoom - 0.6) : city.zoom,
+      duration: 500,
+    });
     requestIsochrone(city.lat, city.lon, true);
+    if (isMobileViewport()) {
+      setMobileSheetExpanded(false);
+    }
   });
   presetButtonsEl.appendChild(btn);
 });
@@ -325,6 +359,9 @@ function syncTrafficUi(): void {
   trafficNoteEl.textContent = trafficEnabled
     ? `${meta.label} (${meta.window}) · ${meta.description}`
     : "Traffic off · Uncongested free-flow estimate";
+  sheetSummaryEl.textContent = trafficEnabled
+    ? `${meta.label} (${meta.window})`
+    : "Free-Flow · Traffic Off";
 
   timePillsEl.querySelectorAll<HTMLButtonElement>(".time-pill").forEach((btn) => {
     const id = btn.dataset.profileId as TrafficProfileId;

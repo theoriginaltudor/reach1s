@@ -34,6 +34,12 @@ export interface ProbeRequest {
 
 export type WorkerRequest = InitRequest | QueryRequest | ProbeRequest;
 
+export interface ProgressResponse {
+  type: "progress";
+  loadedBytes: number;
+  totalBytes: number;
+}
+
 export interface InitResponse {
   type: "ready";
   nodeCount: number;
@@ -77,7 +83,12 @@ export interface ProbeResponse {
   snapDistanceMeters: number | null;
 }
 
-export type WorkerResponse = InitResponse | ErrorResponse | QueryResponse | ProbeResponse;
+export type WorkerResponse =
+  | ProgressResponse
+  | InitResponse
+  | ErrorResponse
+  | QueryResponse
+  | ProbeResponse;
 
 let graph: RoadGraph | null = null;
 let solver: ReachSolver | null = null;
@@ -94,7 +105,41 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
       if (!resp.ok) {
         throw new Error(`Failed to fetch graph (${resp.status} ${resp.statusText})`);
       }
-      const buffer = await resp.arrayBuffer();
+
+      const contentLength = Number(resp.headers.get("Content-Length") ?? "0");
+      let buffer: ArrayBuffer;
+
+      if (resp.body && contentLength > 0) {
+        const reader = resp.body.getReader();
+        const chunks: Uint8Array[] = [];
+        let totalLoaded = 0;
+        let lastEmit = 0;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          chunks.push(value);
+          totalLoaded += value.byteLength;
+          const now = performance.now();
+          if (now - lastEmit > 80 || totalLoaded >= contentLength) {
+            lastEmit = now;
+            const prog: ProgressResponse = {
+              type: "progress",
+              loadedBytes: Math.min(totalLoaded, contentLength),
+              totalBytes: contentLength,
+            };
+            self.postMessage(prog);
+          }
+        }
+        const merged = new Uint8Array(totalLoaded);
+        let offset = 0;
+        for (const c of chunks) {
+          merged.set(c, offset);
+          offset += c.byteLength;
+        }
+        buffer = merged.buffer;
+      } else {
+        buffer = await resp.arrayBuffer();
+      }
       const fetchMs = performance.now() - tFetch0;
 
       const tParse0 = performance.now();

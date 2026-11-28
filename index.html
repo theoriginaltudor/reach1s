@@ -2,14 +2,48 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#0f172a" />
     <title>reach1s — Sub-Second Browser Road Reachability</title>
   </head>
   <body>
     <div id="map"></div>
 
+    <!-- Compact floating status pill visible on mobile so the map stays unobstructed -->
+    <header class="mobile-bar" id="mobile-bar">
+      <div class="mobile-brand">
+        <span class="brand-dot"></span>
+        <span class="mobile-title">reach1s</span>
+        <span class="mobile-latency" id="mobile-latency">Loading…</span>
+      </div>
+      <div class="mobile-legend" aria-label="Isochrone legend">
+        <span><i class="swatch s15"></i>15</span>
+        <span><i class="swatch s30"></i>30</span>
+        <span><i class="swatch s45"></i>45</span>
+        <span><i class="swatch s60"></i>60m</span>
+      </div>
+    </header>
+
     <aside class="hud" id="hud">
-      <div class="hud-header">
+      <!-- Mobile sheet handle (hidden on desktop) -->
+      <button
+        type="button"
+        class="sheet-handle-btn"
+        id="sheet-toggle"
+        aria-expanded="false"
+        aria-label="Toggle details drawer"
+      >
+        <span class="sheet-grabber"></span>
+        <span class="sheet-handle-row">
+          <span class="sheet-summary" id="sheet-summary">Midday Normal · Tap map to move pin</span>
+          <span class="sheet-chevron" id="sheet-chevron">Details ▴</span>
+        </span>
+      </button>
+
+      <div class="hud-header desktop-only">
         <div class="brand">
           <span class="brand-dot"></span>
           <h1>reach1s</h1>
@@ -18,36 +52,12 @@
         <p class="subtitle">100% client-side Denmark road reachability</p>
       </div>
 
-      <div class="status-row" id="status-row">
+      <div class="status-row desktop-only" id="status-row">
         <span class="spinner" id="spinner"></span>
         <span id="status-text">Loading Denmark road graph…</span>
       </div>
 
-      <div class="metrics" id="metrics" hidden>
-        <div class="metric-primary">
-          <span class="metric-label">1-Hour Drive Isochrone</span>
-          <span class="metric-value" id="metric-total">—</span>
-        </div>
-        <div class="metric-grid">
-          <div class="metric-cell">
-            <span class="cell-label">Dijkstra</span>
-            <span class="cell-value" id="metric-solve">—</span>
-          </div>
-          <div class="metric-cell">
-            <span class="cell-label">Contours</span>
-            <span class="cell-value" id="metric-contour">—</span>
-          </div>
-          <div class="metric-cell">
-            <span class="cell-label">Nodes Reached</span>
-            <span class="cell-value" id="metric-nodes">—</span>
-          </div>
-          <div class="metric-cell">
-            <span class="cell-label">Graph Size</span>
-            <span class="cell-value" id="metric-graph">—</span>
-          </div>
-        </div>
-      </div>
-
+      <!-- Always visible on both desktop and collapsed mobile bottom sheet -->
       <div class="traffic-panel">
         <div class="traffic-header">
           <span class="section-label">Historical Traffic</span>
@@ -61,19 +71,47 @@
         <div class="traffic-note" id="traffic-note">Midday Normal (10:00–14:30)</div>
       </div>
 
-      <div class="legend">
-        <div class="legend-item"><span class="swatch s15"></span>15 min</div>
-        <div class="legend-item"><span class="swatch s30"></span>30 min</div>
-        <div class="legend-item"><span class="swatch s45"></span>45 min</div>
-        <div class="legend-item"><span class="swatch s60"></span>60 min</div>
-      </div>
+      <!-- Collapsible body on mobile, always visible on desktop -->
+      <div class="hud-collapsible" id="hud-collapsible">
+        <div class="metrics" id="metrics" hidden>
+          <div class="metric-primary">
+            <span class="metric-label">1-Hour Drive Isochrone</span>
+            <span class="metric-value" id="metric-total">—</span>
+          </div>
+          <div class="metric-grid">
+            <div class="metric-cell">
+              <span class="cell-label">Dijkstra</span>
+              <span class="cell-value" id="metric-solve">—</span>
+            </div>
+            <div class="metric-cell">
+              <span class="cell-label">Contours</span>
+              <span class="cell-value" id="metric-contour">—</span>
+            </div>
+            <div class="metric-cell">
+              <span class="cell-label">Nodes Reached</span>
+              <span class="cell-value" id="metric-nodes">—</span>
+            </div>
+            <div class="metric-cell">
+              <span class="cell-label">Graph Size</span>
+              <span class="cell-value" id="metric-graph">—</span>
+            </div>
+          </div>
+        </div>
 
-      <div class="presets">
-        <span class="section-label">Quick Origins</span>
-        <div class="preset-buttons" id="preset-buttons"></div>
-      </div>
+        <div class="legend desktop-only">
+          <div class="legend-item"><span class="swatch s15"></span>15 min</div>
+          <div class="legend-item"><span class="swatch s30"></span>30 min</div>
+          <div class="legend-item"><span class="swatch s45"></span>45 min</div>
+          <div class="legend-item"><span class="swatch s60"></span>60 min</div>
+        </div>
 
-      <p class="hint">Click anywhere in Denmark or drag the pin for live contours.</p>
+        <div class="presets">
+          <span class="section-label">Quick Origins</span>
+          <div class="preset-buttons" id="preset-buttons"></div>
+        </div>
+
+        <p class="hint">Tap anywhere in Denmark or drag the pin for live contours.</p>
+      </div>
     </aside>
 
     <div class="probe-pill" id="probe-pill" hidden>
