@@ -8,7 +8,7 @@ Zero-server, sub-second road reachability (isochrones) and emergency-access opti
 OSM Denmark (.osm.pbf, 476 MB)
    ├─ tools/osm2rch.cpp → data/denmark-car.bin        (23.8 MB RCH1 CSR graph: 907k nodes, 1.97M edges)
    └─ tools/osm2m2.cpp  → data/denmark-pop.bin        (3.46 MB RPOP: 3.55M residential buildings → 5.96M pop)
-                        → data/denmark-facilities.json (0.20 MB: 97 hospitals, 238 fire, 49 ambulance, 2,728 AEDs)
+                        → data/denmark-facilities.json (0.21 MB: 97 hospitals, 238 fire, 143 ambulance bases, 2,728 AEDs)
    ▼
 Browser Web Worker (src/worker/reach.worker.ts)
    ├─ format.ts     Zero-copy TypedArray views + O(1) spatial grid snapping
@@ -60,7 +60,7 @@ Validated against live Google Maps (normal traffic), OSRM, and Valhalla (`npm ru
 | --- | ---: | ---: | ---: | ---: | ---: | --- |
 | **Hospitals** | 97 | ≤ 15 min | `39.2 ms` | `66.5%` | `22.0 ms` (`0.46 ms/site`) | **Sønderborg**: `+35.5k` newly covered (`0.36 ms` delta) |
 | **Fire Stations** | 238 | ≤ 10 min | `36.6 ms` | `68.5%` | `11.8 ms` (`0.24 ms/site`) | **Roskilde West**: `+49.9k` newly covered (`0.27 ms` delta) |
-| **Ambulance Bases** | 49 | ≤ 12 min | `36.0 ms` | `30.0%` | `36.7 ms` (`0.77 ms/site`) | **CPH North**: `+288k` newly covered (`0.98 ms` delta) |
+| **Ambulance Bases** | 143 | ≤ 12 min | `34.6 ms` | `65.1%` | `11.7 ms` (`0.24 ms/site`) | **Stenløse / Egedal**: `+39.9k` newly covered (`0.20 ms` delta) |
 | **Defibrillators (AEDs)** | 2,728 | ≤ 4 min | `40.0 ms` | `57.4%` | `2.9 ms` (`0.06 ms/site`) | **Taastrup/Albertslund**: `+14.9k` newly covered (`0.04 ms` delta) |
 
 - **Rush-hour impact on Hospitals (≤ 15 min)**: drops from `66.5%` (Midday) to `62.1%` (16:30 Evening Rush) — **`+262,831` residents lose 15-minute hospital access during evening rush hour**.

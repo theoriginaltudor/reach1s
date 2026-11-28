@@ -843,12 +843,16 @@ int main(int argc, char** argv) {
 
   auto hospitals = dedupeFacilities(std::move(byKind[FAC_HOSPITAL]), 500.0);
   auto fireStations = dedupeFacilities(std::move(byKind[FAC_FIRE_STATION]), 250.0);
-  auto ambulances = dedupeFacilities(std::move(byKind[FAC_AMBULANCE]), 250.0);
+  auto rawAmbulances = dedupeFacilities(std::move(byKind[FAC_AMBULANCE]), 250.0);
   auto aeds = dedupeFacilities(std::move(byKind[FAC_AED]), 40.0);
 
-  // Merge ambulance stations into fire stations? Keep separate + available!
-  std::printf("[osm2m2] Snapped facilities: %zu hospitals, %zu fire stations, %zu ambulance stations, %zu AEDs\n",
-              hospitals.size(), fireStations.size(), ambulances.size(), aeds.size());
+  // Realistic ambulance dispatch network: merge standalone ambulance bases + hospitals (deduped within 400m)
+  std::vector<SnappedFacility> ambulances = rawAmbulances;
+  ambulances.insert(ambulances.end(), hospitals.begin(), hospitals.end());
+  ambulances = dedupeFacilities(std::move(ambulances), 400.0);
+
+  std::printf("[osm2m2] Snapped facilities: %zu hospitals, %zu fire stations, %zu ambulance bases (%zu standalone + hospitals), %zu AEDs\n",
+              hospitals.size(), fireStations.size(), ambulances.size(), rawAmbulances.size(), aeds.size());
 
   // Parallel snap residential buildings onto road nodes to build population weights
   std::vector<double> nodeWeight(graph.nodeCount, 0.0);
