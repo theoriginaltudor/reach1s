@@ -29,6 +29,25 @@ export {
 } from "./traffic.ts";
 
 export {
+  TRAVEL_MODES,
+  MultimodalCostModel,
+  type TravelModeId,
+  type TravelModeMeta,
+  type ModeCostBundle,
+} from "./modes.ts";
+
+export {
+  DISRUPTION_PRESETS,
+  disruptionZonesToGeojson,
+  buildBlockedMask,
+  computeDisruptionAccessLoss,
+  type DisruptionZone,
+  type DisruptionPreset,
+  type BlockedMaskResult,
+  type DisruptionAccessLoss,
+} from "./disruptions.ts";
+
+export {
   RPOP_MAGIC,
   RPOP_VERSION,
   FACILITY_LAYERS,

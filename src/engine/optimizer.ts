@@ -196,6 +196,7 @@ export function computeBaselineAccess(
   layerId: FacilityLayerId,
   edgeCost?: Uint16Array,
   includeContours = true,
+  blockedEdges?: Uint8Array,
 ): BaselineResult {
   const cfg = FACILITY_LAYERS[layerId];
   const scale = graph.costUnitScale;
@@ -206,6 +207,7 @@ export function computeBaselineAccess(
   const reach = solver.solve(seeds, {
     maxTimeSec: cfg.baselineMaxSec,
     edgeCost,
+    blockedEdges,
   });
   const baselineDist = solver.snapshotBaseline();
 
@@ -310,6 +312,7 @@ export function evaluateCandidateSite(
   layerId: FacilityLayerId,
   edgeCost?: Uint16Array,
   includeContour = true,
+  blockedEdges?: Uint8Array,
 ): CandidateImpact {
   const cfg = FACILITY_LAYERS[layerId];
   const scale = graph.costUnitScale;
@@ -322,6 +325,7 @@ export function evaluateCandidateSite(
     maxTimeSec: cfg.candidateMaxSec,
     baselineDist,
     edgeCost,
+    blockedEdges,
   });
 
   const { settledCount, settledNodes, dist } = reach;
@@ -404,6 +408,7 @@ export function findOptimalSites(
   edgeCost?: Uint16Array,
   topK = 5,
   maxCandidates = 48,
+  blockedEdges?: Uint8Array,
 ): OptimizationResult {
   const t0 = performance.now();
   const cfg = FACILITY_LAYERS[layerId];
@@ -435,6 +440,7 @@ export function findOptimalSites(
       layerId,
       edgeCost,
       false,
+      blockedEdges,
     );
     scored.push({
       node: res.node,
