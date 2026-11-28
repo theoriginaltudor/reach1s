@@ -11,11 +11,13 @@ function serveDataDirPlugin(): Plugin {
       server.middlewares.use("/data", (req, res, next) => {
         const cleanUrl = (req.url ?? "/").split("?")[0];
         const filePath = path.join(dataDir, path.basename(cleanUrl));
-        if (!filePath.endsWith(".bin") || !fs.existsSync(filePath)) {
+        const isBin = filePath.endsWith(".bin");
+        const isJson = filePath.endsWith(".json");
+        if ((!isBin && !isJson) || !fs.existsSync(filePath)) {
           return next();
         }
         const stat = fs.statSync(filePath);
-        res.setHeader("Content-Type", "application/octet-stream");
+        res.setHeader("Content-Type", isJson ? "application/json; charset=utf-8" : "application/octet-stream");
         res.setHeader("Content-Length", String(stat.size));
         res.setHeader("Cache-Control", "public, max-age=3600");
         fs.createReadStream(filePath).pipe(res);

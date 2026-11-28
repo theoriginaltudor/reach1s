@@ -3,7 +3,9 @@ dist/
 .vite/
 data/*.osm.pbf
 data/*.bin
+data/*.json
 data/*.geojson
 tools/osm2rch
+tools/osm2m2
 .DS_Store
 *.log

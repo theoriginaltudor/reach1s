@@ -5,8 +5,12 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DATA_DIR="$ROOT_DIR/data"
 PBF_PATH="$DATA_DIR/denmark-latest.osm.pbf"
 BIN_PATH="$DATA_DIR/denmark-car.bin"
+FAC_PATH="$DATA_DIR/denmark-facilities.json"
+POP_PATH="$DATA_DIR/denmark-pop.bin"
 COMPILER_SRC="$ROOT_DIR/tools/osm2rch.cpp"
 COMPILER_BIN="$ROOT_DIR/tools/osm2rch"
+M2_SRC="$ROOT_DIR/tools/osm2m2.cpp"
+M2_BIN="$ROOT_DIR/tools/osm2m2"
 GEOFABRIK_URL="https://download.geofabrik.de/europe/denmark-latest.osm.pbf"
 
 mkdir -p "$DATA_DIR"
@@ -26,3 +30,11 @@ fi
 echo "[build-denmark] Building RCH1 binary road graph..."
 # Clip to Denmark proper (excluding Faroe Islands & long North Atlantic ferries) for tight spatial grid
 "$COMPILER_BIN" "$PBF_PATH" "$BIN_PATH" --bbox 7.8,54.3,15.6,58.0
+
+if [[ ! -x "$M2_BIN" || "$M2_SRC" -nt "$M2_BIN" ]]; then
+  echo "[build-denmark] Compiling osm2m2..."
+  clang++ -O3 -std=c++20 -pthread "$M2_SRC" -lz -o "$M2_BIN"
+fi
+
+echo "[build-denmark] Extracting Milestone 2 facilities & population grid..."
+"$M2_BIN" "$PBF_PATH" "$BIN_PATH" "$FAC_PATH" "$POP_PATH"

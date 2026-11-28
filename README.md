@@ -2,23 +2,22 @@
 
 Zero-server, sub-second road reachability (isochrones) and emergency-access optimization — running **100% client-side in the browser**.
 
-## Architecture (v1)
+## Architecture (v2 — Milestones 1 & 2)
 
 ```text
 OSM Denmark (.osm.pbf, 476 MB)
-   │  tools/osm2rch.cpp (C++20, multi-threaded zlib, Tarjan SCC, bounded degree-2 contraction)
-   ▼
-data/denmark-car.bin (23.4 MB RCH1 binary CSR graph)
-   │  892,865 nodes · 1,939,975 directed edges · 256×256 spatial grid index
+   ├─ tools/osm2rch.cpp → data/denmark-car.bin        (23.8 MB RCH1 CSR graph: 907k nodes, 1.97M edges)
+   └─ tools/osm2m2.cpp  → data/denmark-pop.bin        (3.46 MB RPOP: 3.55M residential buildings → 5.96M pop)
+                        → data/denmark-facilities.json (0.20 MB: 97 hospitals, 238 fire, 49 ambulance, 2,728 AEDs)
    ▼
 Browser Web Worker (src/worker/reach.worker.ts)
-   ├─ format.ts   Zero-copy TypedArray views + O(1) spatial grid snapping
-   ├─ traffic.ts  Client-side historical time-of-day traffic profiles (Night / 08:00 / 12:00 / 16:30 / 20:00)
-   ├─ solver.ts   Exact intrusive Dial's bucket queue (≤2h) + 4-ary min-heap (>2h)
-   │              Multi-source & early-stopping baselineDist ready for Milestone 2
-   └─ contour.ts  2D scalar-field splatting + bounded Chamfer propagation + Marching Squares
+   ├─ format.ts     Zero-copy TypedArray views + O(1) spatial grid snapping
+   ├─ traffic.ts    Historical time-of-day traffic profiles (Night / 08:00 / 12:00 / 16:30 / 20:00)
+   ├─ solver.ts     Exact intrusive Dial's bucket queue (≤2h) + 4-ary min-heap (>2h)
+   ├─ contour.ts    2D scalar-field splatting + bounded Chamfer propagation + Marching Squares
+   └─ optimizer.ts  Multi-source baseline + early-stopping delta evaluation + 48-hotspot national optimizer
    ▼
-MapLibre GL JS (src/main.ts) — live 15 / 30 / 45 / 60-min isochrones + hover drive-time probe
+MapLibre GL JS (src/main.ts) — Drive Zone (M1) + Emergency Access Optimizer (M2), desktop & mobile bottom sheet
 ```
 
 ### Binary Graph Format (`RCH1`)
@@ -55,12 +54,24 @@ Validated against live Google Maps (normal traffic), OSRM, and Valhalla (`npm ru
 
 **Google Maps MAPE (6 routes): `1.74%`**
 
+## Milestone 2 — Emergency Access Optimizer Benchmark (`npm run bench:m2`)
+
+| Layer | Existing Sites | SLA | Baseline Multi-Source | National Coverage | Auto-Optimizer (48 sites) | #1 Optimal Site Gain |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| **Hospitals** | 97 | ≤ 15 min | `39.2 ms` | `66.5%` | `22.0 ms` (`0.46 ms/site`) | **Sønderborg**: `+35.5k` newly covered (`0.36 ms` delta) |
+| **Fire Stations** | 238 | ≤ 10 min | `36.6 ms` | `68.5%` | `11.8 ms` (`0.24 ms/site`) | **Roskilde West**: `+49.9k` newly covered (`0.27 ms` delta) |
+| **Ambulance Bases** | 49 | ≤ 12 min | `36.0 ms` | `30.0%` | `36.7 ms` (`0.77 ms/site`) | **CPH North**: `+288k` newly covered (`0.98 ms` delta) |
+| **Defibrillators (AEDs)** | 2,728 | ≤ 4 min | `40.0 ms` | `57.4%` | `2.9 ms` (`0.06 ms/site`) | **Taastrup/Albertslund**: `+14.9k` newly covered (`0.04 ms` delta) |
+
+- **Rush-hour impact on Hospitals (≤ 15 min)**: drops from `66.5%` (Midday) to `62.1%` (16:30 Evening Rush) — **`+262,831` residents lose 15-minute hospital access during evening rush hour**.
+
 ## Quickstart
 
 ```bash
 npm install
-npm run data:denmark     # downloads Geofabrik Denmark PBF (~476 MB) & compiles data/denmark-car.bin
-npm run bench            # runs latency benchmark suite (~16 ms end-to-end)
+npm run data:denmark     # downloads Geofabrik Denmark PBF (~476 MB) & builds graph + M2 facilities/population
+npm run bench            # Milestone 1 latency benchmark (~16 ms end-to-end)
+npm run bench:m2         # Milestone 2 multi-source + 48-site national optimizer benchmark
 npm run verify:accuracy  # compares 18 Danish routes vs Google Maps, OSRM, and Valhalla
 npm run dev              # opens interactive MapLibre GL JS app at http://localhost:5173
 ```
@@ -68,10 +79,11 @@ npm run dev              # opens interactive MapLibre GL JS app at http://localh
 ## Vision & Milestones
 
 1. **Milestone 1 — Copenhagen 1-Hour Drive in < 1 Second (Zero Server)** ✅
-   - Binary CSR road graph (`23.4 MB`), sub-40ms browser isochrones, live interactive map.
-2. **Milestone 2 — Interactive Emergency & Healthcare Access Optimizer**
-   - Multi-source reachability from all hospitals, fire stations, or AEDs in one pass.
-   - Drop a candidate pin anywhere to compute population coverage gains in real time.
+   - Binary CSR road graph (`23.8 MB`), sub-40ms browser isochrones, live historical traffic profiles, mobile bottom sheet.
+2. **Milestone 2 — Interactive Emergency & Healthcare Access Optimizer** ✅
+   - Multi-source reachability from all hospitals, fire stations, ambulance bases, and AEDs in one pass (`~38 ms`).
+   - Drop or drag a candidate pin anywhere for instant `< 3 ms` population coverage gain & live emerald gain-zone polygon.
+   - One-click **Find Best New Site** evaluates 48 underserved hotspots across Denmark in `~22 ms`.
 3. **Milestone 3 — Dynamic Disruptions & Multimodal Extensions**
    - Instant road closures (floods, fires, bridge outages via `blockedEdges`) and walk/bike profiles.
 

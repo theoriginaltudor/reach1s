@@ -1,4 +1,6 @@
-// reach.worker.ts - Client-side Web Worker running RCH1 graph loading, Dijkstra, & Marching Squares
+// reach.worker.ts - Client-side Web Worker running:
+//  - Milestone 1: RCH1 binary graph, historical traffic profiles, single-origin isochrones, hover probe
+//  - Milestone 2: Multi-source facility baseline, early-stopping candidate delta, national site optimizer
 
 import {
   parseRchGraph,
@@ -6,15 +8,28 @@ import {
   ReachSolver,
   buildIsochroneContours,
   HistoricalTrafficModel,
+  parsePopulationBin,
+  computeBaselineAccess,
+  evaluateCandidateSite,
+  findOptimalSites,
+  FACILITY_LAYERS,
   type RoadGraph,
   type SnapResult,
   type IsochroneCollection,
   type TrafficProfileId,
+  type FacilitiesDataset,
+  type FacilityLayerId,
+  type BaselineResult,
+  type BaselineStats,
+  type CandidateImpact,
+  type RankedSite,
 } from "../engine/index.ts";
 
 export interface InitRequest {
   type: "init";
   graphUrl: string;
+  popUrl: string;
+  facilitiesUrl: string;
 }
 
 export interface QueryRequest {
@@ -32,7 +47,36 @@ export interface ProbeRequest {
   lon: number;
 }
 
-export type WorkerRequest = InitRequest | QueryRequest | ProbeRequest;
+export interface M2BaselineRequest {
+  type: "m2-baseline";
+  requestId: number;
+  layerId: FacilityLayerId;
+  trafficProfileId: TrafficProfileId;
+}
+
+export interface M2CandidateRequest {
+  type: "m2-candidate";
+  requestId: number;
+  lat: number;
+  lon: number;
+  layerId: FacilityLayerId;
+  trafficProfileId: TrafficProfileId;
+}
+
+export interface M2OptimizeRequest {
+  type: "m2-optimize";
+  requestId: number;
+  layerId: FacilityLayerId;
+  trafficProfileId: TrafficProfileId;
+}
+
+export type WorkerRequest =
+  | InitRequest
+  | QueryRequest
+  | ProbeRequest
+  | M2BaselineRequest
+  | M2CandidateRequest
+  | M2OptimizeRequest;
 
 export interface ProgressResponse {
   type: "progress";
@@ -48,6 +92,8 @@ export interface InitResponse {
   bbox: readonly [number, number, number, number];
   fetchMs: number;
   parseMs: number;
+  m2Ready: boolean;
+  facilityCounts: Record<FacilityLayerId, number>;
 }
 
 export interface ErrorResponse {
@@ -83,17 +129,148 @@ export interface ProbeResponse {
   snapDistanceMeters: number | null;
 }
 
+export interface M2BaselineResponse {
+  type: "m2-baseline";
+  requestId: number;
+  layerId: FacilityLayerId;
+  trafficProfileId: TrafficProfileId;
+  stats: BaselineStats;
+  baselineGeojson: IsochroneCollection;
+  facilitiesGeojson: GeoJSON.FeatureCollection;
+  totalMs: number;
+}
+
+export interface M2CandidateResponse {
+  type: "m2-candidate";
+  requestId: number;
+  layerId: FacilityLayerId;
+  trafficProfileId: TrafficProfileId;
+  snap: SnapResult | null;
+  impact: CandidateImpact | null;
+  totalMs: number;
+}
+
+export interface M2OptimizeResponse {
+  type: "m2-optimize";
+  requestId: number;
+  layerId: FacilityLayerId;
+  trafficProfileId: TrafficProfileId;
+  sites: RankedSite[];
+  evaluatedCandidates: number;
+  elapsedMs: number;
+  topSiteImpact: CandidateImpact | null;
+}
+
 export type WorkerResponse =
   | ProgressResponse
   | InitResponse
   | ErrorResponse
   | QueryResponse
-  | ProbeResponse;
+  | ProbeResponse
+  | M2BaselineResponse
+  | M2CandidateResponse
+  | M2OptimizeResponse;
 
 let graph: RoadGraph | null = null;
 let solver: ReachSolver | null = null;
 let trafficModel: HistoricalTrafficModel | null = null;
+let population: Float32Array | null = null;
+let facilities: FacilitiesDataset | null = null;
 let hasSolved = false;
+
+// Cache computed baselines by `${layerId}:${trafficProfileId}`
+const baselineCache = new Map<string, BaselineResult>();
+const facilitiesGeojsonCache = new Map<FacilityLayerId, GeoJSON.FeatureCollection>();
+
+function getFacilitiesGeojson(layerId: FacilityLayerId): GeoJSON.FeatureCollection {
+  const cached = facilitiesGeojsonCache.get(layerId);
+  if (cached) return cached;
+  const list = facilities ? facilities[layerId] : [];
+  const fc: GeoJSON.FeatureCollection = {
+    type: "FeatureCollection",
+    features: list.map((f) => ({
+      type: "Feature",
+      properties: {
+        name: f.n || FACILITY_LAYERS[layerId].label,
+        emergency: f.e ?? 0,
+      },
+      geometry: {
+        type: "Point",
+        coordinates: [f.lon, f.lat],
+      },
+    })),
+  };
+  facilitiesGeojsonCache.set(layerId, fc);
+  return fc;
+}
+
+function getOrComputeBaseline(
+  layerId: FacilityLayerId,
+  trafficProfileId: TrafficProfileId,
+): BaselineResult {
+  if (!graph || !solver || !trafficModel || !population || !facilities) {
+    throw new Error("Milestone 2 data not initialized");
+  }
+  const key = `${layerId}:${trafficProfileId}`;
+  const cached = baselineCache.get(key);
+  if (cached) return cached;
+
+  const edgeCost = trafficModel.getEdgeCosts(trafficProfileId);
+  const res = computeBaselineAccess(
+    graph,
+    solver,
+    facilities[layerId],
+    population,
+    layerId,
+    edgeCost,
+    true,
+  );
+  // Keep cache bounded (max 8 baselines) to conserve mobile RAM
+  if (baselineCache.size >= 8) {
+    const firstKey = baselineCache.keys().next().value;
+    if (firstKey !== undefined) baselineCache.delete(firstKey);
+  }
+  baselineCache.set(key, res);
+  return res;
+}
+
+async function fetchWithProgress(url: string): Promise<ArrayBuffer> {
+  const resp = await fetch(url);
+  if (!resp.ok) {
+    throw new Error(`Failed to fetch ${url} (${resp.status} ${resp.statusText})`);
+  }
+  const contentLength = Number(resp.headers.get("Content-Length") ?? "0");
+  if (resp.body && contentLength > 0) {
+    const reader = resp.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let totalLoaded = 0;
+    let lastEmit = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      totalLoaded += value.byteLength;
+      const now = performance.now();
+      if (now - lastEmit > 80 || totalLoaded >= contentLength) {
+        lastEmit = now;
+        const prog: ProgressResponse = {
+          type: "progress",
+          loadedBytes: Math.min(totalLoaded, contentLength),
+          totalBytes: contentLength,
+        };
+        self.postMessage(prog);
+      }
+    }
+    const merged = new Uint8Array(totalLoaded);
+    let offset = 0;
+    for (const c of chunks) {
+      merged.set(c, offset);
+      offset += c.byteLength;
+    }
+    return merged.buffer;
+  }
+  return resp.arrayBuffer();
+}
 
 self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
   const msg = event.data;
@@ -101,52 +278,28 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
   try {
     if (msg.type === "init") {
       const tFetch0 = performance.now();
-      const resp = await fetch(msg.graphUrl);
-      if (!resp.ok) {
-        throw new Error(`Failed to fetch graph (${resp.status} ${resp.statusText})`);
-      }
-
-      const contentLength = Number(resp.headers.get("Content-Length") ?? "0");
-      let buffer: ArrayBuffer;
-
-      if (resp.body && contentLength > 0) {
-        const reader = resp.body.getReader();
-        const chunks: Uint8Array[] = [];
-        let totalLoaded = 0;
-        let lastEmit = 0;
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          chunks.push(value);
-          totalLoaded += value.byteLength;
-          const now = performance.now();
-          if (now - lastEmit > 80 || totalLoaded >= contentLength) {
-            lastEmit = now;
-            const prog: ProgressResponse = {
-              type: "progress",
-              loadedBytes: Math.min(totalLoaded, contentLength),
-              totalBytes: contentLength,
-            };
-            self.postMessage(prog);
-          }
-        }
-        const merged = new Uint8Array(totalLoaded);
-        let offset = 0;
-        for (const c of chunks) {
-          merged.set(c, offset);
-          offset += c.byteLength;
-        }
-        buffer = merged.buffer;
-      } else {
-        buffer = await resp.arrayBuffer();
-      }
+      // Fetch road graph (with progress) + Milestone 2 pop & facilities in parallel
+      const [graphBuf, popRes, facRes] = await Promise.all([
+        fetchWithProgress(msg.graphUrl),
+        fetch(msg.popUrl).then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => null),
+        fetch(msg.facilitiesUrl).then((r) => (r.ok ? (r.json() as Promise<FacilitiesDataset>) : null)).catch(() => null),
+      ]);
       const fetchMs = performance.now() - tFetch0;
 
       const tParse0 = performance.now();
-      graph = parseRchGraph(buffer);
+      graph = parseRchGraph(graphBuf);
       solver = new ReachSolver(graph);
       trafficModel = new HistoricalTrafficModel(graph);
       hasSolved = false;
+      baselineCache.clear();
+      facilitiesGeojsonCache.clear();
+
+      let m2Ready = false;
+      if (popRes && facRes) {
+        population = parsePopulationBin(popRes, graph.nodeCount);
+        facilities = facRes;
+        m2Ready = true;
+      }
       const parseMs = performance.now() - tParse0;
 
       const out: InitResponse = {
@@ -157,6 +310,13 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
         bbox: graph.bbox,
         fetchMs,
         parseMs,
+        m2Ready,
+        facilityCounts: {
+          hospitals: facilities?.hospitals.length ?? 0,
+          fire_stations: facilities?.fire_stations.length ?? 0,
+          ambulances: facilities?.ambulances.length ?? 0,
+          aeds: facilities?.aeds.length ?? 0,
+        },
       };
       self.postMessage(out);
       return;
@@ -233,37 +393,130 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
 
     if (msg.type === "probe") {
       if (!graph || !solver || !hasSolved) {
-        const out: ProbeResponse = {
+        self.postMessage({
           type: "probe",
           lat: msg.lat,
           lon: msg.lon,
           travelTimeSec: null,
           snapDistanceMeters: null,
-        };
-        self.postMessage(out);
+        } satisfies ProbeResponse);
         return;
       }
       const snap = snapToNearestNode(graph, msg.lat, msg.lon, 2500);
       if (!snap) {
-        const out: ProbeResponse = {
+        self.postMessage({
           type: "probe",
           lat: msg.lat,
           lon: msg.lon,
           travelTimeSec: null,
           snapDistanceMeters: null,
-        };
-        self.postMessage(out);
+        } satisfies ProbeResponse);
         return;
       }
       const t = solver.getTimeSec(snap.node);
-      const out: ProbeResponse = {
+      self.postMessage({
         type: "probe",
         lat: msg.lat,
         lon: msg.lon,
         travelTimeSec: Number.isFinite(t) ? t : null,
         snapDistanceMeters: snap.distanceMeters,
+      } satisfies ProbeResponse);
+      return;
+    }
+
+    if (msg.type === "m2-baseline") {
+      const t0 = performance.now();
+      const base = getOrComputeBaseline(msg.layerId, msg.trafficProfileId);
+      const out: M2BaselineResponse = {
+        type: "m2-baseline",
+        requestId: msg.requestId,
+        layerId: msg.layerId,
+        trafficProfileId: msg.trafficProfileId,
+        stats: base.stats,
+        baselineGeojson: base.geojson,
+        facilitiesGeojson: getFacilitiesGeojson(msg.layerId),
+        totalMs: performance.now() - t0,
       };
       self.postMessage(out);
+      return;
+    }
+
+    if (msg.type === "m2-candidate") {
+      if (!graph || !solver || !trafficModel || !population) {
+        throw new Error("Milestone 2 data not initialized");
+      }
+      const t0 = performance.now();
+      const base = getOrComputeBaseline(msg.layerId, msg.trafficProfileId);
+      const snap = snapToNearestNode(graph, msg.lat, msg.lon, 15_000);
+      if (!snap) {
+        self.postMessage({
+          type: "m2-candidate",
+          requestId: msg.requestId,
+          layerId: msg.layerId,
+          trafficProfileId: msg.trafficProfileId,
+          snap: null,
+          impact: null,
+          totalMs: performance.now() - t0,
+        } satisfies M2CandidateResponse);
+        return;
+      }
+
+      const edgeCost = trafficModel.getEdgeCosts(msg.trafficProfileId);
+      const impact = evaluateCandidateSite(
+        graph,
+        solver,
+        base,
+        population,
+        snap.node,
+        msg.layerId,
+        edgeCost,
+        true,
+      );
+      const out: M2CandidateResponse = {
+        type: "m2-candidate",
+        requestId: msg.requestId,
+        layerId: msg.layerId,
+        trafficProfileId: msg.trafficProfileId,
+        snap,
+        impact,
+        totalMs: performance.now() - t0,
+      };
+      self.postMessage(out);
+      return;
+    }
+
+    if (msg.type === "m2-optimize") {
+      if (!graph || !solver || !trafficModel || !population) {
+        throw new Error("Milestone 2 data not initialized");
+      }
+      const base = getOrComputeBaseline(msg.layerId, msg.trafficProfileId);
+      const edgeCost = trafficModel.getEdgeCosts(msg.trafficProfileId);
+      const opt = findOptimalSites(graph, solver, base, population, msg.layerId, edgeCost, 5, 48);
+      const topSiteImpact = opt.sites[0]
+        ? evaluateCandidateSite(
+            graph,
+            solver,
+            base,
+            population,
+            opt.sites[0].node,
+            msg.layerId,
+            edgeCost,
+            true,
+          )
+        : null;
+
+      const out: M2OptimizeResponse = {
+        type: "m2-optimize",
+        requestId: msg.requestId,
+        layerId: msg.layerId,
+        trafficProfileId: msg.trafficProfileId,
+        sites: opt.sites,
+        evaluatedCandidates: opt.evaluatedCandidates,
+        elapsedMs: opt.elapsedMs,
+        topSiteImpact,
+      };
+      self.postMessage(out);
+      return;
     }
   } catch (err) {
     const out: ErrorResponse = {

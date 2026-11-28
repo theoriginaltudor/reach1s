@@ -9,6 +9,7 @@
     "preview": "vite preview",
     "data:denmark": "bash tools/build-denmark.sh",
     "bench": "tsx scripts/benchmark.ts",
+    "bench:m2": "tsx scripts/benchmark-m2.ts",
     "verify:accuracy": "tsx scripts/verify-accuracy.ts"
   },
   "dependencies": {

@@ -7,7 +7,7 @@
       content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
     />
     <meta name="theme-color" content="#0f172a" />
-    <title>reach1s — Sub-Second Browser Road Reachability</title>
+    <title>reach1s — Sub-Second Browser Road Reachability &amp; Emergency Access Optimizer</title>
   </head>
   <body>
     <div id="map"></div>
@@ -19,7 +19,7 @@
         <span class="mobile-title">reach1s</span>
         <span class="mobile-latency" id="mobile-latency">Loading…</span>
       </div>
-      <div class="mobile-legend" aria-label="Isochrone legend">
+      <div class="mobile-legend" id="mobile-legend" aria-label="Isochrone legend">
         <span><i class="swatch s15"></i>15</span>
         <span><i class="swatch s30"></i>30</span>
         <span><i class="swatch s45"></i>45</span>
@@ -49,7 +49,17 @@
           <h1>reach1s</h1>
           <span class="badge">ZERO-SERVER</span>
         </div>
-        <p class="subtitle">100% client-side Denmark road reachability</p>
+        <p class="subtitle">Client-side Denmark reachability &amp; access optimizer</p>
+      </div>
+
+      <!-- Mode Switcher: Drive Zone (M1) vs Access Optimizer (M2) -->
+      <div class="mode-tabs" role="tablist">
+        <button type="button" class="mode-tab active" id="tab-drive" role="tab" aria-selected="true">
+          Drive Zone
+        </button>
+        <button type="button" class="mode-tab" id="tab-optimizer" role="tab" aria-selected="false">
+          Access Optimizer
+        </button>
       </div>
 
       <div class="status-row desktop-only" id="status-row">
@@ -57,7 +67,7 @@
         <span id="status-text">Loading Denmark road graph…</span>
       </div>
 
-      <!-- Always visible on both desktop and collapsed mobile bottom sheet -->
+      <!-- Shared Historical Traffic Control (works in BOTH Drive Zone and Access Optimizer!) -->
       <div class="traffic-panel">
         <div class="traffic-header">
           <span class="section-label">Historical Traffic</span>
@@ -71,8 +81,8 @@
         <div class="traffic-note" id="traffic-note">Midday Normal (10:00–14:30)</div>
       </div>
 
-      <!-- Collapsible body on mobile, always visible on desktop -->
-      <div class="hud-collapsible" id="hud-collapsible">
+      <!-- ================= MILESTONE 1: DRIVE ZONE PANEL ================= -->
+      <div class="hud-collapsible" id="panel-drive">
         <div class="metrics" id="metrics" hidden>
           <div class="metric-primary">
             <span class="metric-label">1-Hour Drive Isochrone</span>
@@ -111,6 +121,55 @@
         </div>
 
         <p class="hint">Tap anywhere in Denmark or drag the pin for live contours.</p>
+      </div>
+
+      <!-- ================= MILESTONE 2: EMERGENCY ACCESS OPTIMIZER PANEL ================= -->
+      <div class="hud-collapsible" id="panel-optimizer" hidden>
+        <div class="layer-pills" id="layer-pills"></div>
+
+        <div class="coverage-card" id="m2-baseline-card">
+          <div class="coverage-head">
+            <span class="coverage-title" id="m2-coverage-title">National Coverage</span>
+            <span class="coverage-pct" id="m2-coverage-pct">—</span>
+          </div>
+          <div class="progress-track">
+            <div class="progress-fill" id="m2-coverage-bar" style="width: 0%"></div>
+          </div>
+          <div class="coverage-meta" id="m2-coverage-meta">Computing multi-source baseline…</div>
+        </div>
+
+        <button type="button" class="opt-cta" id="m2-find-best">
+          <span>✦ Find Best New Site</span>
+          <span class="opt-cta-meta" id="m2-opt-ms">48 hotspots</span>
+        </button>
+
+        <div class="impact-card" id="m2-impact-card" hidden>
+          <div class="impact-head">
+            <span class="impact-title" id="m2-impact-place">Candidate Site Impact</span>
+            <span class="impact-ms" id="m2-impact-ms">—</span>
+          </div>
+          <div class="impact-big">
+            <span class="impact-num" id="m2-impact-newly">—</span>
+            <span class="impact-sub" id="m2-impact-newly-label">newly within SLA</span>
+          </div>
+          <div class="metric-grid">
+            <div class="metric-cell">
+              <span class="cell-label">Faster Access</span>
+              <span class="cell-value" id="m2-impact-improved">—</span>
+            </div>
+            <div class="metric-cell">
+              <span class="cell-label">Avg Time Saved</span>
+              <span class="cell-value" id="m2-impact-saved">—</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="ranked-wrap" id="m2-ranked-wrap" hidden>
+          <span class="section-label" id="m2-ranked-label">Top 5 Optimal Locations</span>
+          <div class="ranked-list" id="m2-ranked-list"></div>
+        </div>
+
+        <p class="hint">Tap anywhere in Denmark or drag the green pin to test a new facility.</p>
       </div>
     </aside>
 

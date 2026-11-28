@@ -27,3 +27,23 @@ export {
   type TrafficProfileId,
   type TrafficProfileMeta,
 } from "./traffic.ts";
+
+export {
+  RPOP_MAGIC,
+  RPOP_VERSION,
+  FACILITY_LAYERS,
+  parsePopulationBin,
+  computeBaselineAccess,
+  evaluateCandidateSite,
+  findOptimalSites,
+  type FacilityLayerId,
+  type FacilityPoint,
+  type FacilitiesDataset,
+  type LayerConfig,
+  type UnderservedHotspot,
+  type BaselineStats,
+  type BaselineResult,
+  type CandidateImpact,
+  type RankedSite,
+  type OptimizationResult,
+} from "./optimizer.ts";
