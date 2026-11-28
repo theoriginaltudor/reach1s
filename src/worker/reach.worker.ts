@@ -1,16 +1,13 @@
-// reach.worker.ts - Client-side Web Worker running Milestones 1, 2, & 3:
-//  - M1: RCH1 binary graph, historical traffic profiles, single-origin isochrones, hover probe
-//  - M2: Multi-source facility baseline, sub-ms early-stopping candidate delta, national optimizer
-//  - M3: Multimodal profiles (Car / Blue Lights / Bike / Walk) + dynamic road/bridge/flood closures
+// reach.worker.ts - Client-side Web Worker running:
+//  - Milestone 1: RCH1 binary graph, historical traffic profiles, single-origin isochrones, hover probe
+//  - Milestone 2: Multi-source facility baseline, early-stopping candidate delta, national site optimizer
 
 import {
   parseRchGraph,
   snapToNearestNode,
   ReachSolver,
   buildIsochroneContours,
-  MultimodalCostModel,
-  buildBlockedMask,
-  computeDisruptionAccessLoss,
+  HistoricalTrafficModel,
   parsePopulationBin,
   computeBaselineAccess,
   evaluateCandidateSite,
@@ -20,9 +17,6 @@ import {
   type SnapResult,
   type IsochroneCollection,
   type TrafficProfileId,
-  type TravelModeId,
-  type DisruptionZone,
-  type DisruptionAccessLoss,
   type FacilitiesDataset,
   type FacilityLayerId,
   type BaselineResult,
@@ -44,9 +38,7 @@ export interface QueryRequest {
   lat: number;
   lon: number;
   thresholdsSec: number[];
-  travelModeId: TravelModeId;
   trafficProfileId: TrafficProfileId;
-  disruptions: DisruptionZone[];
 }
 
 export interface ProbeRequest {
@@ -59,9 +51,7 @@ export interface M2BaselineRequest {
   type: "m2-baseline";
   requestId: number;
   layerId: FacilityLayerId;
-  travelModeId: TravelModeId;
   trafficProfileId: TrafficProfileId;
-  disruptions: DisruptionZone[];
 }
 
 export interface M2CandidateRequest {
@@ -70,18 +60,14 @@ export interface M2CandidateRequest {
   lat: number;
   lon: number;
   layerId: FacilityLayerId;
-  travelModeId: TravelModeId;
   trafficProfileId: TrafficProfileId;
-  disruptions: DisruptionZone[];
 }
 
 export interface M2OptimizeRequest {
   type: "m2-optimize";
   requestId: number;
   layerId: FacilityLayerId;
-  travelModeId: TravelModeId;
   trafficProfileId: TrafficProfileId;
-  disruptions: DisruptionZone[];
 }
 
 export type WorkerRequest =
@@ -118,22 +104,16 @@ export interface ErrorResponse {
 export interface QueryResponse {
   type: "result";
   requestId: number;
-  travelModeId: TravelModeId;
   trafficProfileId: TrafficProfileId;
   snap: SnapResult | null;
   geojson: IsochroneCollection | null;
-  /** Undisrupted outer boundary (only present when active disruptions exist, for before/after visual comparison). */
-  ghostGeojson: IsochroneCollection | null;
-  zonesGeojson: GeoJSON.FeatureCollection;
   stats: {
     snapMs: number;
-    maskMs: number;
+    trafficMs: number;
     solveMs: number;
     contourMs: number;
     totalMs: number;
     settledNodes: number;
-    undisruptedNodes: number | null;
-    blockedEdges: number;
     algorithm: "dial" | "heap";
     gridCols: number;
     gridRows: number;
@@ -153,14 +133,10 @@ export interface M2BaselineResponse {
   type: "m2-baseline";
   requestId: number;
   layerId: FacilityLayerId;
-  travelModeId: TravelModeId;
   trafficProfileId: TrafficProfileId;
   stats: BaselineStats;
   baselineGeojson: IsochroneCollection;
   facilitiesGeojson: GeoJSON.FeatureCollection;
-  zonesGeojson: GeoJSON.FeatureCollection;
-  blockedEdges: number;
-  disruptionLoss: DisruptionAccessLoss | null;
   totalMs: number;
 }
 
@@ -168,7 +144,6 @@ export interface M2CandidateResponse {
   type: "m2-candidate";
   requestId: number;
   layerId: FacilityLayerId;
-  travelModeId: TravelModeId;
   trafficProfileId: TrafficProfileId;
   snap: SnapResult | null;
   impact: CandidateImpact | null;
@@ -179,7 +154,6 @@ export interface M2OptimizeResponse {
   type: "m2-optimize";
   requestId: number;
   layerId: FacilityLayerId;
-  travelModeId: TravelModeId;
   trafficProfileId: TrafficProfileId;
   sites: RankedSite[];
   evaluatedCandidates: number;
@@ -199,27 +173,14 @@ export type WorkerResponse =
 
 let graph: RoadGraph | null = null;
 let solver: ReachSolver | null = null;
-let modeModel: MultimodalCostModel | null = null;
+let trafficModel: HistoricalTrafficModel | null = null;
 let population: Float32Array | null = null;
 let facilities: FacilitiesDataset | null = null;
 let hasSolved = false;
 
-// Cache normal (undisrupted) baselines by `${layerId}:${travelModeId}:${trafficProfileId}`
-const normalBaselineCache = new Map<string, BaselineResult>();
+// Cache computed baselines by `${layerId}:${trafficProfileId}`
+const baselineCache = new Map<string, BaselineResult>();
 const facilitiesGeojsonCache = new Map<FacilityLayerId, GeoJSON.FeatureCollection>();
-
-// Cache the latest active (possibly disrupted) baseline for instant candidate delta evaluations
-let activeBaselineKey = "";
-let activeBaseline: BaselineResult | null = null;
-let activeBlockedEdges: Uint8Array | undefined = undefined;
-
-function disruptionKey(zones: readonly DisruptionZone[]): string {
-  if (zones.length === 0) return "none";
-  return zones
-    .map((z) => `${z.id}@${z.lat.toFixed(4)},${z.lon.toFixed(4)},${Math.round(z.radiusMeters)}`)
-    .sort()
-    .join("|");
-}
 
 function getFacilitiesGeojson(layerId: FacilityLayerId): GeoJSON.FeatureCollection {
   const cached = facilitiesGeojsonCache.get(layerId);
@@ -233,109 +194,44 @@ function getFacilitiesGeojson(layerId: FacilityLayerId): GeoJSON.FeatureCollecti
         name: f.n || FACILITY_LAYERS[layerId].label,
         emergency: f.e ?? 0,
       },
-      geometry: { type: "Point", coordinates: [f.lon, f.lat] },
+      geometry: {
+        type: "Point",
+        coordinates: [f.lon, f.lat],
+      },
     })),
   };
   facilitiesGeojsonCache.set(layerId, fc);
   return fc;
 }
 
-function getOrComputeNormalBaseline(
+function getOrComputeBaseline(
   layerId: FacilityLayerId,
-  travelModeId: TravelModeId,
   trafficProfileId: TrafficProfileId,
 ): BaselineResult {
-  if (!graph || !solver || !modeModel || !population || !facilities) {
+  if (!graph || !solver || !trafficModel || !population || !facilities) {
     throw new Error("Milestone 2 data not initialized");
   }
-  const key = `${layerId}:${travelModeId}:${travelModeId === "car" ? trafficProfileId : "na"}`;
-  const cached = normalBaselineCache.get(key);
+  const key = `${layerId}:${trafficProfileId}`;
+  const cached = baselineCache.get(key);
   if (cached) return cached;
 
-  const bundle = modeModel.getModeBundle(travelModeId, trafficProfileId);
+  const edgeCost = trafficModel.getEdgeCosts(trafficProfileId);
   const res = computeBaselineAccess(
     graph,
     solver,
     facilities[layerId],
     population,
     layerId,
-    bundle.edgeCost,
+    edgeCost,
     true,
-    bundle.modeBlocked,
   );
-  if (normalBaselineCache.size >= 8) {
-    const firstKey = normalBaselineCache.keys().next().value;
-    if (firstKey !== undefined) normalBaselineCache.delete(firstKey);
+  // Keep cache bounded (max 8 baselines) to conserve mobile RAM
+  if (baselineCache.size >= 8) {
+    const firstKey = baselineCache.keys().next().value;
+    if (firstKey !== undefined) baselineCache.delete(firstKey);
   }
-  normalBaselineCache.set(key, res);
+  baselineCache.set(key, res);
   return res;
-}
-
-function getActiveBaseline(
-  layerId: FacilityLayerId,
-  travelModeId: TravelModeId,
-  trafficProfileId: TrafficProfileId,
-  disruptions: readonly DisruptionZone[],
-): {
-  baseline: BaselineResult;
-  normal: BaselineResult;
-  blockedEdges?: Uint8Array;
-  blockedCount: number;
-  zonesGeojson: GeoJSON.FeatureCollection;
-} {
-  if (!graph || !solver || !modeModel || !population || !facilities) {
-    throw new Error("Milestone 2 data not initialized");
-  }
-  const bundle = modeModel.getModeBundle(travelModeId, trafficProfileId);
-  const normal = getOrComputeNormalBaseline(layerId, travelModeId, trafficProfileId);
-  const dKey = disruptionKey(disruptions);
-  const fullKey = `${layerId}:${travelModeId}:${travelModeId === "car" ? trafficProfileId : "na"}:${dKey}`;
-
-  if (disruptions.length === 0) {
-    activeBaselineKey = fullKey;
-    activeBaseline = normal;
-    activeBlockedEdges = bundle.modeBlocked;
-    return {
-      baseline: normal,
-      normal,
-      blockedEdges: bundle.modeBlocked,
-      blockedCount: 0,
-      zonesGeojson: { type: "FeatureCollection", features: [] },
-    };
-  }
-
-  const maskRes = buildBlockedMask(graph, disruptions, bundle.modeBlocked);
-  if (activeBaselineKey === fullKey && activeBaseline) {
-    return {
-      baseline: activeBaseline,
-      normal,
-      blockedEdges: activeBlockedEdges,
-      blockedCount: maskRes.blockedEdgeCount,
-      zonesGeojson: maskRes.zonesGeojson,
-    };
-  }
-
-  const disrupted = computeBaselineAccess(
-    graph,
-    solver,
-    facilities[layerId],
-    population,
-    layerId,
-    bundle.edgeCost,
-    true,
-    maskRes.blockedEdges,
-  );
-  activeBaselineKey = fullKey;
-  activeBaseline = disrupted;
-  activeBlockedEdges = maskRes.blockedEdges;
-
-  return {
-    baseline: disrupted,
-    normal,
-    blockedEdges: maskRes.blockedEdges,
-    blockedCount: maskRes.blockedEdgeCount,
-    zonesGeojson: maskRes.zonesGeojson,
-  };
 }
 
 async function fetchWithProgress(url: string): Promise<ArrayBuffer> {
@@ -357,11 +253,12 @@ async function fetchWithProgress(url: string): Promise<ArrayBuffer> {
       const now = performance.now();
       if (now - lastEmit > 80 || totalLoaded >= contentLength) {
         lastEmit = now;
-        self.postMessage({
+        const prog: ProgressResponse = {
           type: "progress",
           loadedBytes: Math.min(totalLoaded, contentLength),
           totalBytes: contentLength,
-        } satisfies ProgressResponse);
+        };
+        self.postMessage(prog);
       }
     }
     const merged = new Uint8Array(totalLoaded);
@@ -381,6 +278,7 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
   try {
     if (msg.type === "init") {
       const tFetch0 = performance.now();
+      // Fetch road graph (with progress) + Milestone 2 pop & facilities in parallel
       const [graphBuf, popRes, facRes] = await Promise.all([
         fetchWithProgress(msg.graphUrl),
         fetch(msg.popUrl).then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => null),
@@ -391,12 +289,10 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
       const tParse0 = performance.now();
       graph = parseRchGraph(graphBuf);
       solver = new ReachSolver(graph);
-      modeModel = new MultimodalCostModel(graph);
+      trafficModel = new HistoricalTrafficModel(graph);
       hasSolved = false;
-      normalBaselineCache.clear();
+      baselineCache.clear();
       facilitiesGeojsonCache.clear();
-      activeBaselineKey = "";
-      activeBaseline = null;
 
       let m2Ready = false;
       if (popRes && facRes) {
@@ -406,7 +302,7 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
       }
       const parseMs = performance.now() - tParse0;
 
-      self.postMessage({
+      const out: InitResponse = {
         type: "ready",
         nodeCount: graph.nodeCount,
         edgeCount: graph.edgeCount,
@@ -421,12 +317,13 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
           ambulances: facilities?.ambulances.length ?? 0,
           aeds: facilities?.aeds.length ?? 0,
         },
-      } satisfies InitResponse);
+      };
+      self.postMessage(out);
       return;
     }
 
     if (msg.type === "query") {
-      if (!graph || !solver || !modeModel) {
+      if (!graph || !solver || !trafficModel) {
         throw new Error("Graph not initialized");
       }
       const tTotal0 = performance.now();
@@ -434,94 +331,63 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
       const snap = snapToNearestNode(graph, msg.lat, msg.lon, 15_000);
       const snapMs = performance.now() - tSnap0;
 
-      const bundle = modeModel.getModeBundle(msg.travelModeId, msg.trafficProfileId);
-      const maskRes = buildBlockedMask(graph, msg.disruptions, bundle.modeBlocked);
-
       if (!snap) {
-        self.postMessage({
+        const out: QueryResponse = {
           type: "result",
           requestId: msg.requestId,
-          travelModeId: msg.travelModeId,
           trafficProfileId: msg.trafficProfileId,
           snap: null,
           geojson: null,
-          ghostGeojson: null,
-          zonesGeojson: maskRes.zonesGeojson,
           stats: {
             snapMs,
-            maskMs: maskRes.elapsedMs,
+            trafficMs: 0,
             solveMs: 0,
             contourMs: 0,
             totalMs: performance.now() - tTotal0,
             settledNodes: 0,
-            undisruptedNodes: null,
-            blockedEdges: maskRes.blockedEdgeCount,
             algorithm: "dial",
             gridCols: 0,
             gridRows: 0,
             cellSizeMeters: 0,
           },
-        } satisfies QueryResponse);
+        };
+        self.postMessage(out);
         return;
       }
 
-      const maxTimeSec = Math.max(...msg.thresholdsSec, 2700);
-      let ghostGeojson: IsochroneCollection | null = null;
-      let undisruptedNodes: number | null = null;
+      const tTraffic0 = performance.now();
+      const edgeCost = trafficModel.getEdgeCosts(msg.trafficProfileId);
+      const trafficMs = performance.now() - tTraffic0;
 
-      // When closures are active, compute undisrupted outer contour first so user sees exact contraction!
-      if (msg.disruptions.length > 0) {
-        const normalReach = solver.solve([{ node: snap.node }], {
-          maxTimeSec,
-          edgeCost: bundle.edgeCost,
-          blockedEdges: bundle.modeBlocked,
-        });
-        undisruptedNodes = normalReach.settledCount;
-        ghostGeojson = buildIsochroneContours(graph, normalReach, {
-          thresholdsSec: [maxTimeSec],
-          maxGridDim: 160,
-          targetCellMeters: msg.travelModeId === "walk" ? 120 : msg.travelModeId === "bike" ? 250 : 550,
-          maxOffRoadMeters: msg.travelModeId === "walk" ? 220 : msg.travelModeId === "bike" ? 550 : 1250,
-        });
-      }
-
-      const reach = solver.solve([{ node: snap.node }], {
-        maxTimeSec,
-        edgeCost: bundle.edgeCost,
-        blockedEdges: maskRes.blockedEdges,
-      });
+      const maxTimeSec = Math.max(...msg.thresholdsSec, 3600);
+      const reach = solver.solve([{ node: snap.node }], { maxTimeSec, edgeCost });
       hasSolved = true;
 
       const geojson = buildIsochroneContours(graph, reach, {
         thresholdsSec: msg.thresholdsSec,
-        targetCellMeters: msg.travelModeId === "walk" ? 100 : msg.travelModeId === "bike" ? 220 : 500,
-        maxOffRoadMeters: msg.travelModeId === "walk" ? 220 : msg.travelModeId === "bike" ? 550 : 1250,
       });
 
-      self.postMessage({
+      const totalMs = performance.now() - tTotal0;
+      const out: QueryResponse = {
         type: "result",
         requestId: msg.requestId,
-        travelModeId: msg.travelModeId,
         trafficProfileId: msg.trafficProfileId,
         snap,
         geojson,
-        ghostGeojson,
-        zonesGeojson: maskRes.zonesGeojson,
         stats: {
           snapMs,
-          maskMs: maskRes.elapsedMs,
+          trafficMs,
           solveMs: reach.elapsedMs,
           contourMs: geojson.meta.contourMs,
-          totalMs: performance.now() - tTotal0,
+          totalMs,
           settledNodes: reach.settledCount,
-          undisruptedNodes,
-          blockedEdges: maskRes.blockedEdgeCount,
           algorithm: reach.algorithm,
           gridCols: geojson.meta.gridCols,
           gridRows: geojson.meta.gridRows,
           cellSizeMeters: geojson.meta.cellSizeMeters,
         },
-      } satisfies QueryResponse);
+      };
+      self.postMessage(out);
       return;
     }
 
@@ -559,62 +425,34 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
     }
 
     if (msg.type === "m2-baseline") {
-      if (!graph || !population) throw new Error("Milestone 2 data not initialized");
       const t0 = performance.now();
-      const { baseline, normal, blockedCount, zonesGeojson } = getActiveBaseline(
-        msg.layerId,
-        msg.travelModeId,
-        msg.trafficProfileId,
-        msg.disruptions,
-      );
-      const cfg = FACILITY_LAYERS[msg.layerId];
-      const disruptionLoss =
-        msg.disruptions.length > 0
-          ? computeDisruptionAccessLoss(
-              graph,
-              normal,
-              baseline,
-              population,
-              cfg.targetSec,
-              cfg.baselineMaxSec,
-            )
-          : null;
-
-      self.postMessage({
+      const base = getOrComputeBaseline(msg.layerId, msg.trafficProfileId);
+      const out: M2BaselineResponse = {
         type: "m2-baseline",
         requestId: msg.requestId,
         layerId: msg.layerId,
-        travelModeId: msg.travelModeId,
         trafficProfileId: msg.trafficProfileId,
-        stats: baseline.stats,
-        baselineGeojson: baseline.geojson,
+        stats: base.stats,
+        baselineGeojson: base.geojson,
         facilitiesGeojson: getFacilitiesGeojson(msg.layerId),
-        zonesGeojson,
-        blockedEdges: blockedCount,
-        disruptionLoss,
         totalMs: performance.now() - t0,
-      } satisfies M2BaselineResponse);
+      };
+      self.postMessage(out);
       return;
     }
 
     if (msg.type === "m2-candidate") {
-      if (!graph || !solver || !modeModel || !population) {
+      if (!graph || !solver || !trafficModel || !population) {
         throw new Error("Milestone 2 data not initialized");
       }
       const t0 = performance.now();
-      const { baseline, blockedEdges } = getActiveBaseline(
-        msg.layerId,
-        msg.travelModeId,
-        msg.trafficProfileId,
-        msg.disruptions,
-      );
+      const base = getOrComputeBaseline(msg.layerId, msg.trafficProfileId);
       const snap = snapToNearestNode(graph, msg.lat, msg.lon, 15_000);
       if (!snap) {
         self.postMessage({
           type: "m2-candidate",
           requestId: msg.requestId,
           layerId: msg.layerId,
-          travelModeId: msg.travelModeId,
           trafficProfileId: msg.trafficProfileId,
           snap: null,
           impact: null,
@@ -623,84 +461,68 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
         return;
       }
 
-      const bundle = modeModel.getModeBundle(msg.travelModeId, msg.trafficProfileId);
+      const edgeCost = trafficModel.getEdgeCosts(msg.trafficProfileId);
       const impact = evaluateCandidateSite(
         graph,
         solver,
-        baseline,
+        base,
         population,
         snap.node,
         msg.layerId,
-        bundle.edgeCost,
+        edgeCost,
         true,
-        blockedEdges,
       );
-      self.postMessage({
+      const out: M2CandidateResponse = {
         type: "m2-candidate",
         requestId: msg.requestId,
         layerId: msg.layerId,
-        travelModeId: msg.travelModeId,
         trafficProfileId: msg.trafficProfileId,
         snap,
         impact,
         totalMs: performance.now() - t0,
-      } satisfies M2CandidateResponse);
+      };
+      self.postMessage(out);
       return;
     }
 
     if (msg.type === "m2-optimize") {
-      if (!graph || !solver || !modeModel || !population) {
+      if (!graph || !solver || !trafficModel || !population) {
         throw new Error("Milestone 2 data not initialized");
       }
-      const { baseline, blockedEdges } = getActiveBaseline(
-        msg.layerId,
-        msg.travelModeId,
-        msg.trafficProfileId,
-        msg.disruptions,
-      );
-      const bundle = modeModel.getModeBundle(msg.travelModeId, msg.trafficProfileId);
-      const opt = findOptimalSites(
-        graph,
-        solver,
-        baseline,
-        population,
-        msg.layerId,
-        bundle.edgeCost,
-        5,
-        48,
-        blockedEdges,
-      );
+      const base = getOrComputeBaseline(msg.layerId, msg.trafficProfileId);
+      const edgeCost = trafficModel.getEdgeCosts(msg.trafficProfileId);
+      const opt = findOptimalSites(graph, solver, base, population, msg.layerId, edgeCost, 5, 48);
       const topSiteImpact = opt.sites[0]
         ? evaluateCandidateSite(
             graph,
             solver,
-            baseline,
+            base,
             population,
             opt.sites[0].node,
             msg.layerId,
-            bundle.edgeCost,
+            edgeCost,
             true,
-            blockedEdges,
           )
         : null;
 
-      self.postMessage({
+      const out: M2OptimizeResponse = {
         type: "m2-optimize",
         requestId: msg.requestId,
         layerId: msg.layerId,
-        travelModeId: msg.travelModeId,
         trafficProfileId: msg.trafficProfileId,
         sites: opt.sites,
         evaluatedCandidates: opt.evaluatedCandidates,
         elapsedMs: opt.elapsedMs,
         topSiteImpact,
-      } satisfies M2OptimizeResponse);
+      };
+      self.postMessage(out);
       return;
     }
   } catch (err) {
-    self.postMessage({
+    const out: ErrorResponse = {
       type: "error",
       message: err instanceof Error ? err.message : String(err),
-    } satisfies ErrorResponse);
+    };
+    self.postMessage(out);
   }
 };
