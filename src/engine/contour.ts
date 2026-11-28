@@ -17,6 +17,8 @@ export interface IsochroneOptions {
   offRoadSpeedKmh?: number;
   /** Number of Chaikin smoothing passes (default: 1). */
   smoothPasses?: number;
+  /** Optional bounding box [minLon, minLat, maxLon, maxLat] to clip grid for high-res local views. */
+  clipBbox?: readonly [number, number, number, number];
 }
 
 export interface IsochroneFeature {
@@ -82,22 +84,38 @@ export function buildIsochroneContours(
     };
   }
 
-  // 1. Compute tight bounding box of settled nodes
+  // 1. Compute tight bounding box of settled nodes (or intersect with optional clipBbox)
   let minLat = Infinity;
   let maxLat = -Infinity;
   let minLon = Infinity;
   let maxLon = -Infinity;
   const maxDs = Math.round(maxThresholdSec * costUnitScale);
 
-  for (let i = 0; i < settledCount; i++) {
-    const u = settledNodes[i];
-    if (dist[u] > maxDs) break;
-    const la = nodeLat[u];
-    const lo = nodeLon[u];
-    if (la < minLat) minLat = la;
-    if (la > maxLat) maxLat = la;
-    if (lo < minLon) minLon = lo;
-    if (lo > maxLon) maxLon = lo;
+  const clip = options.clipBbox;
+  if (clip) {
+    minLon = clip[0];
+    minLat = clip[1];
+    maxLon = clip[2];
+    maxLat = clip[3];
+  } else {
+    for (let i = 0; i < settledCount; i++) {
+      const u = settledNodes[i];
+      if (dist[u] > maxDs) break;
+      const la = nodeLat[u];
+      const lo = nodeLon[u];
+      if (la < minLat) minLat = la;
+      if (la > maxLat) maxLat = la;
+      if (lo < minLon) minLon = lo;
+      if (lo > maxLon) maxLon = lo;
+    }
+  }
+
+  if (!Number.isFinite(minLat) || minLat >= maxLat || minLon >= maxLon) {
+    return {
+      type: "FeatureCollection",
+      features: [],
+      meta: { gridCols: 0, gridRows: 0, cellSizeMeters: 0, contourMs: performance.now() - t0 },
+    };
   }
 
   const midLat = 0.5 * (minLat + maxLat);

@@ -15,9 +15,10 @@ Browser Web Worker (src/worker/reach.worker.ts)
    ├─ traffic.ts    Historical time-of-day traffic profiles (Night / 08:00 / 12:00 / 16:30 / 20:00)
    ├─ solver.ts     Exact intrusive Dial's bucket queue (≤2h) + 4-ary min-heap (>2h)
    ├─ contour.ts    2D scalar-field splatting + bounded Chamfer propagation + Marching Squares
-   └─ optimizer.ts  Multi-source baseline + early-stopping delta evaluation + 48-hotspot national optimizer
+   ├─ optimizer.ts  Multi-source baseline + early-stopping delta evaluation + 48-hotspot national optimizer
+   └─ schools.ts    Symmetric Walk (4.8 km/h) & Bike (16 km/h) graph + 1,228 official 2026 Danish schools
    ▼
-MapLibre GL JS (src/main.ts) — Drive Zone (M1) + Emergency Access Optimizer (M2), desktop & mobile bottom sheet
+MapLibre GL JS (src/main.ts) — Drive Zone (M1) + Emergency Access Optimizer (M2) + Ranked Schools (Walk/Bike)
 ```
 
 ### Binary Graph Format (`RCH1`)
@@ -65,13 +66,24 @@ Validated against live Google Maps (normal traffic), OSRM, and Valhalla (`npm ru
 
 - **Rush-hour impact on Hospitals (≤ 15 min)**: drops from `66.5%` (Midday) to `62.1%` (16:30 Evening Rush) — **`+262,831` residents lose 15-minute hospital access during evening rush hour**.
 
+## Official 2026 Danish Schools Finder (`npm run bench:schools`)
+
+Combines **100% official Danish government datasets** (`1,228 / 1,228` day schools: `834` public *Folkeskoler* + `394` private *Friskoler/Privatskoler*):
+- **Standardized Test Rankings**: Official 3-year 9th-grade exam GPA (*Karakter*), socioeconomic expected GPA (*Forventet karakter*), and teaching effect (*Undervisningseffekt / UE*) from **Børne- og Undervisningsministeriet / CEPOS (Oct 2026)**.
+- **Exact Coordinates & Addresses**: Joined `100.0%` by official 6-digit STIL `institutionNumber` against **STIL Institutionsregisteret** (`institutionsregisteret.stil.dk`).
+- **Symmetric Walk & Bike Routing**: Lazily constructs an undirected non-motorway active-mobility graph (`Walk 4.8 km/h`, `Bike 16 km/h`) directly from `denmark-car.bin` with zero extra graph download:
+  - National Top 10% multi-source ≤10 min sweet-spot zones: **`1.8 ms` Walk** / **`5.9 ms` Bike**
+  - Live draggable Home Pin (reachable ranked schools + street-level contour): **`0.5–0.7 ms` Walk** / **`1.8–2.4 ms` Bike**
+
 ## Quickstart
 
 ```bash
 npm install
-npm run data:denmark     # downloads Geofabrik Denmark PBF (~476 MB) & builds graph + M2 facilities/population
+npm run data:denmark     # downloads Geofabrik Denmark PBF (~476 MB) & builds graph + M2 + 2026 schools
+npm run data:schools     # rebuilds data/denmark-schools.json from official STIL + Oct 2026 exam data
 npm run bench            # Milestone 1 latency benchmark (~16 ms end-to-end)
 npm run bench:m2         # Milestone 2 multi-source + 48-site national optimizer benchmark
+npm run bench:schools    # Official 2026 Danish Schools Walk/Bike benchmark
 npm run verify:accuracy  # compares 18 Danish routes vs Google Maps, OSRM, and Valhalla
 npm run dev              # opens interactive MapLibre GL JS app at http://localhost:5173
 ```

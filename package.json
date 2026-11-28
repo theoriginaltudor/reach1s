@@ -8,8 +8,10 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "data:denmark": "bash tools/build-denmark.sh",
+    "data:schools": "python3 tools/build-schools.py",
     "bench": "tsx scripts/benchmark.ts",
     "bench:m2": "tsx scripts/benchmark-m2.ts",
+    "bench:schools": "tsx scripts/benchmark-schools.ts",
     "verify:accuracy": "tsx scripts/verify-accuracy.ts"
   },
   "dependencies": {

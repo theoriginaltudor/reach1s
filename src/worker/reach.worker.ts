@@ -13,6 +13,7 @@ import {
   evaluateCandidateSite,
   findOptimalSites,
   FACILITY_LAYERS,
+  SchoolReachEngine,
   type RoadGraph,
   type SnapResult,
   type IsochroneCollection,
@@ -23,6 +24,12 @@ import {
   type BaselineStats,
   type CandidateImpact,
   type RankedSite,
+  type SchoolsDataset,
+  type SchoolTravelMode,
+  type SchoolTypeFilter,
+  type SchoolRankMetric,
+  type SchoolTierFilter,
+  type ReachableSchool,
 } from "../engine/index.ts";
 
 export interface InitRequest {
@@ -30,6 +37,7 @@ export interface InitRequest {
   graphUrl: string;
   popUrl: string;
   facilitiesUrl: string;
+  schoolsUrl: string;
 }
 
 export interface QueryRequest {
@@ -70,13 +78,38 @@ export interface M2OptimizeRequest {
   trafficProfileId: TrafficProfileId;
 }
 
+export interface SchoolZonesRequest {
+  type: "schools-zones";
+  requestId: number;
+  travelMode: SchoolTravelMode;
+  maxTimeSec: number;
+  schoolType: SchoolTypeFilter;
+  rankBy: SchoolRankMetric;
+  tier: SchoolTierFilter;
+  clipBbox?: readonly [number, number, number, number];
+}
+
+export interface SchoolHomeRequest {
+  type: "schools-home";
+  requestId: number;
+  lat: number;
+  lon: number;
+  travelMode: SchoolTravelMode;
+  maxTimeSec: number;
+  schoolType: SchoolTypeFilter;
+  rankBy: SchoolRankMetric;
+  tier: SchoolTierFilter;
+}
+
 export type WorkerRequest =
   | InitRequest
   | QueryRequest
   | ProbeRequest
   | M2BaselineRequest
   | M2CandidateRequest
-  | M2OptimizeRequest;
+  | M2OptimizeRequest
+  | SchoolZonesRequest
+  | SchoolHomeRequest;
 
 export interface ProgressResponse {
   type: "progress";
@@ -94,6 +127,9 @@ export interface InitResponse {
   parseMs: number;
   m2Ready: boolean;
   facilityCounts: Record<FacilityLayerId, number>;
+  schoolsReady: boolean;
+  schoolsCount: number;
+  schoolsSource: string;
 }
 
 export interface ErrorResponse {
@@ -161,6 +197,36 @@ export interface M2OptimizeResponse {
   topSiteImpact: CandidateImpact | null;
 }
 
+export interface SchoolZonesResponse {
+  type: "schools-zones";
+  requestId: number;
+  travelMode: SchoolTravelMode;
+  maxTimeSec: number;
+  qualifyingCount: number;
+  totalTypedCount: number;
+  totalSchoolsCount: number;
+  tierSummary: string;
+  zonesGeojson: IsochroneCollection;
+  schoolsGeojson: GeoJSON.FeatureCollection;
+  solveMs: number;
+  contourMs: number;
+  totalMs: number;
+}
+
+export interface SchoolHomeResponse {
+  type: "schools-home";
+  requestId: number;
+  travelMode: SchoolTravelMode;
+  maxTimeSec: number;
+  snap: SnapResult | null;
+  homeGeojson: IsochroneCollection | null;
+  reachable: ReachableSchool[];
+  qualifyingReachableCount: number;
+  solveMs: number;
+  contourMs: number;
+  totalMs: number;
+}
+
 export type WorkerResponse =
   | ProgressResponse
   | InitResponse
@@ -169,13 +235,17 @@ export type WorkerResponse =
   | ProbeResponse
   | M2BaselineResponse
   | M2CandidateResponse
-  | M2OptimizeResponse;
+  | M2OptimizeResponse
+  | SchoolZonesResponse
+  | SchoolHomeResponse;
 
 let graph: RoadGraph | null = null;
 let solver: ReachSolver | null = null;
 let trafficModel: HistoricalTrafficModel | null = null;
 let population: Float32Array | null = null;
 let facilities: FacilitiesDataset | null = null;
+let schoolsData: SchoolsDataset | null = null;
+let schoolEngine: SchoolReachEngine | null = null;
 let hasSolved = false;
 
 // Cache computed baselines by `${layerId}:${trafficProfileId}`
@@ -278,11 +348,12 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
   try {
     if (msg.type === "init") {
       const tFetch0 = performance.now();
-      // Fetch road graph (with progress) + Milestone 2 pop & facilities in parallel
-      const [graphBuf, popRes, facRes] = await Promise.all([
+      // Fetch road graph (with progress) + Milestone 2 pop & facilities + official 2026 schools in parallel
+      const [graphBuf, popRes, facRes, schRes] = await Promise.all([
         fetchWithProgress(msg.graphUrl),
         fetch(msg.popUrl).then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => null),
         fetch(msg.facilitiesUrl).then((r) => (r.ok ? (r.json() as Promise<FacilitiesDataset>) : null)).catch(() => null),
+        fetch(msg.schoolsUrl).then((r) => (r.ok ? (r.json() as Promise<SchoolsDataset>) : null)).catch(() => null),
       ]);
       const fetchMs = performance.now() - tFetch0;
 
@@ -290,6 +361,7 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
       graph = parseRchGraph(graphBuf);
       solver = new ReachSolver(graph);
       trafficModel = new HistoricalTrafficModel(graph);
+      schoolEngine = new SchoolReachEngine(graph);
       hasSolved = false;
       baselineCache.clear();
       facilitiesGeojsonCache.clear();
@@ -300,6 +372,7 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
         facilities = facRes;
         m2Ready = true;
       }
+      schoolsData = schRes;
       const parseMs = performance.now() - tParse0;
 
       const out: InitResponse = {
@@ -317,6 +390,9 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
           ambulances: facilities?.ambulances.length ?? 0,
           aeds: facilities?.aeds.length ?? 0,
         },
+        schoolsReady: Boolean(schoolsData && schoolsData.schools.length > 0),
+        schoolsCount: schoolsData?.schools.length ?? 0,
+        schoolsSource: schoolsData?.source ?? "",
       };
       self.postMessage(out);
       return;
@@ -514,6 +590,67 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
         evaluatedCandidates: opt.evaluatedCandidates,
         elapsedMs: opt.elapsedMs,
         topSiteImpact,
+      };
+      self.postMessage(out);
+      return;
+    }
+
+    if (msg.type === "schools-zones") {
+      if (!schoolEngine || !schoolsData) {
+        throw new Error("Schools dataset not initialized");
+      }
+      const t0 = performance.now();
+      const res = schoolEngine.computeSweetSpotZones(
+        schoolsData.schools,
+        { schoolType: msg.schoolType, rankBy: msg.rankBy, tier: msg.tier },
+        msg.travelMode,
+        msg.maxTimeSec,
+        msg.clipBbox,
+      );
+      const out: SchoolZonesResponse = {
+        type: "schools-zones",
+        requestId: msg.requestId,
+        travelMode: msg.travelMode,
+        maxTimeSec: msg.maxTimeSec,
+        qualifyingCount: res.qualifyingCount,
+        totalTypedCount: res.totalTypedCount,
+        totalSchoolsCount: res.totalSchoolsCount,
+        tierSummary: res.tierSummary,
+        zonesGeojson: res.zonesGeojson,
+        schoolsGeojson: res.schoolsGeojson,
+        solveMs: res.solveMs,
+        contourMs: res.contourMs,
+        totalMs: performance.now() - t0,
+      };
+      self.postMessage(out);
+      return;
+    }
+
+    if (msg.type === "schools-home") {
+      if (!schoolEngine || !schoolsData) {
+        throw new Error("Schools dataset not initialized");
+      }
+      const t0 = performance.now();
+      const res = schoolEngine.queryHomeSchools(
+        schoolsData.schools,
+        { schoolType: msg.schoolType, rankBy: msg.rankBy, tier: msg.tier },
+        msg.lat,
+        msg.lon,
+        msg.travelMode,
+        msg.maxTimeSec,
+      );
+      const out: SchoolHomeResponse = {
+        type: "schools-home",
+        requestId: msg.requestId,
+        travelMode: msg.travelMode,
+        maxTimeSec: msg.maxTimeSec,
+        snap: res.snap,
+        homeGeojson: res.homeGeojson,
+        reachable: res.reachable,
+        qualifyingReachableCount: res.qualifyingReachableCount,
+        solveMs: res.solveMs,
+        contourMs: res.contourMs,
+        totalMs: performance.now() - t0,
       };
       self.postMessage(out);
       return;

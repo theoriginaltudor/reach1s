@@ -52,13 +52,16 @@
         <p class="subtitle">Client-side Denmark reachability &amp; access optimizer</p>
       </div>
 
-      <!-- Mode Switcher: Drive Zone (M1) vs Access Optimizer (M2) -->
+      <!-- Mode Switcher: Drive Zone (M1) vs Access Optimizer (M2) vs Schools -->
       <div class="mode-tabs" role="tablist">
         <button type="button" class="mode-tab active" id="tab-drive" role="tab" aria-selected="true">
           Drive Zone
         </button>
         <button type="button" class="mode-tab" id="tab-optimizer" role="tab" aria-selected="false">
-          Access Optimizer
+          Optimizer
+        </button>
+        <button type="button" class="mode-tab" id="tab-schools" role="tab" aria-selected="false">
+          Schools
         </button>
       </div>
 
@@ -67,8 +70,8 @@
         <span id="status-text">Loading Denmark road graph…</span>
       </div>
 
-      <!-- Shared Historical Traffic Control (works in BOTH Drive Zone and Access Optimizer!) -->
-      <div class="traffic-panel">
+      <!-- Shared Historical Traffic Control (Drive Zone & Optimizer; hidden in Schools mode) -->
+      <div class="traffic-panel" id="traffic-panel">
         <div class="traffic-header">
           <span class="section-label">Historical Traffic</span>
           <label class="toggle-wrap" for="traffic-toggle">
@@ -170,6 +173,63 @@
         </div>
 
         <p class="hint">Tap anywhere in Denmark or drag the green pin to test a new facility.</p>
+      </div>
+
+      <!-- ================= OFFICIAL 2026 DANISH SCHOOLS FINDER ================= -->
+      <div class="hud-collapsible" id="panel-schools" hidden>
+        <div class="school-controls">
+          <div class="school-row">
+            <div class="seg-group" id="school-mode-group">
+              <button type="button" class="seg-btn" data-mode="walk">Walk</button>
+              <button type="button" class="seg-btn active" data-mode="bike">Bike</button>
+            </div>
+            <div class="seg-group" id="school-time-group">
+              <button type="button" class="seg-btn" data-min="5">5m</button>
+              <button type="button" class="seg-btn active" data-min="10">10m</button>
+              <button type="button" class="seg-btn" data-min="15">15m</button>
+            </div>
+          </div>
+
+          <div class="school-row">
+            <div class="seg-group" id="school-type-group">
+              <button type="button" class="seg-btn active" data-stype="all">All</button>
+              <button type="button" class="seg-btn" data-stype="public">Public</button>
+              <button type="button" class="seg-btn" data-stype="private">Private</button>
+            </div>
+            <div class="seg-group" id="school-rank-group">
+              <button type="button" class="seg-btn active" data-rank="gpa">GPA</button>
+              <button type="button" class="seg-btn" data-rank="ue">UE</button>
+            </div>
+          </div>
+
+          <div class="seg-group seg-four" id="school-tier-group">
+            <button type="button" class="seg-btn active" data-tier="top10">Top 10%</button>
+            <button type="button" class="seg-btn" data-tier="top25">Top 25%</button>
+            <button type="button" class="seg-btn" data-tier="gpa85">GPA ≥ 8.5</button>
+            <button type="button" class="seg-btn" data-tier="all">All</button>
+          </div>
+        </div>
+
+        <div class="school-summary-bar" id="school-zone-summary">
+          Computing official 2026 top-school catchments…
+        </div>
+
+        <div class="school-home-card" id="school-home-card">
+          <div class="school-home-head">
+            <span class="school-home-title" id="school-home-title">Reachable from Home Pin</span>
+            <span class="school-home-badge" id="school-home-badge">—</span>
+          </div>
+          <div class="school-list" id="school-list"></div>
+        </div>
+
+        <div class="presets">
+          <span class="section-label">Jump to Area</span>
+          <div class="preset-buttons" id="school-city-buttons"></div>
+        </div>
+
+        <p class="hint" id="school-source-hint">
+          Drag the cyan Home pin or tap the map. Gold zones = ≤10 min to a top school. Source: Børne- og Undervisningsministeriet / STIL &amp; CEPOS (2026).
+        </p>
       </div>
     </aside>
 

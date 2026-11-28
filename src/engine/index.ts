@@ -47,3 +47,18 @@ export {
   type RankedSite,
   type OptimizationResult,
 } from "./optimizer.ts";
+
+export {
+  SchoolReachEngine,
+  filterSchools,
+  type SchoolTravelMode,
+  type SchoolTypeFilter,
+  type SchoolRankMetric,
+  type SchoolTierFilter,
+  type SchoolRecord,
+  type SchoolsDataset,
+  type SchoolFilterOptions,
+  type ReachableSchool,
+  type SchoolZonesResult,
+  type HomeSchoolsResult,
+} from "./schools.ts";

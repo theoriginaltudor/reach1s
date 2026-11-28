@@ -38,3 +38,8 @@ fi
 
 echo "[build-denmark] Extracting Milestone 2 facilities & population grid..."
 "$M2_BIN" "$PBF_PATH" "$BIN_PATH" "$FAC_PATH" "$POP_PATH"
+
+if [[ -f "$ROOT_DIR/tools/build-schools.py" ]]; then
+  echo "[build-denmark] Building official 2026 ranked Denmark schools dataset..."
+  python3 "$ROOT_DIR/tools/build-schools.py"
+fi

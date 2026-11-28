@@ -5,6 +5,8 @@ data/*.osm.pbf
 data/*.bin
 data/*.json
 data/*.geojson
+data/*.pdf
+data/*.txt
 tools/osm2rch
 tools/osm2m2
 .DS_Store

@@ -7,14 +7,33 @@ import {
   type RankedSite,
   type CandidateImpact,
 } from "./engine/optimizer.ts";
+import type {
+  SchoolTravelMode,
+  SchoolTypeFilter,
+  SchoolRankMetric,
+  SchoolTierFilter,
+  SchoolRecord,
+  ReachableSchool,
+} from "./engine/schools.ts";
 import type { WorkerRequest, WorkerResponse } from "./worker/reach.worker.ts";
 
 const GRAPH_URL = "/data/denmark-car.bin";
 const POP_URL = "/data/denmark-pop.bin";
 const FACILITIES_URL = "/data/denmark-facilities.json";
+const SCHOOLS_URL = "/data/denmark-schools.json";
 const THRESHOLDS_SEC = [900, 1800, 2700, 3600]; // 15, 30, 45, 60 min
 
-type AppMode = "drive" | "optimizer";
+type AppMode = "drive" | "optimizer" | "schools";
+
+const SCHOOL_AREAS: readonly { name: string; lat: number; lon: number; zoom: number }[] = [
+  { name: "Østerbro / CPH", lat: 55.7015, lon: 12.5785, zoom: 12.4 },
+  { name: "Frederiksberg", lat: 55.6794, lon: 12.5346, zoom: 12.6 },
+  { name: "Gentofte / Hellerup", lat: 55.7360, lon: 12.5670, zoom: 12.2 },
+  { name: "Lyngby / Holte", lat: 55.7740, lon: 12.5020, zoom: 11.8 },
+  { name: "Aarhus", lat: 56.1530, lon: 10.2050, zoom: 12.0 },
+  { name: "Odense", lat: 55.3980, lon: 10.3880, zoom: 12.0 },
+  { name: "Aalborg", lat: 57.0480, lon: 9.9180, zoom: 12.0 },
+];
 
 interface PresetCity {
   name: string;
@@ -130,11 +149,24 @@ const sheetChevronEl = document.getElementById("sheet-chevron")!;
 const mobileLatencyEl = document.getElementById("mobile-latency")!;
 const mobileLegendEl = document.getElementById("mobile-legend")!;
 
-// Mode & Milestone 2 DOM
+// Mode, Milestone 2 & Schools DOM
 const tabDriveBtn = document.getElementById("tab-drive")!;
 const tabOptBtn = document.getElementById("tab-optimizer")!;
+const tabSchoolsBtn = document.getElementById("tab-schools")!;
+const trafficPanelEl = document.getElementById("traffic-panel")!;
 const panelDriveEl = document.getElementById("panel-drive")!;
 const panelOptEl = document.getElementById("panel-optimizer")!;
+const panelSchoolsEl = document.getElementById("panel-schools")!;
+const schoolModeGroupEl = document.getElementById("school-mode-group")!;
+const schoolTimeGroupEl = document.getElementById("school-time-group")!;
+const schoolTypeGroupEl = document.getElementById("school-type-group")!;
+const schoolRankGroupEl = document.getElementById("school-rank-group")!;
+const schoolTierGroupEl = document.getElementById("school-tier-group")!;
+const schoolZoneSummaryEl = document.getElementById("school-zone-summary")!;
+const schoolHomeTitleEl = document.getElementById("school-home-title")!;
+const schoolHomeBadgeEl = document.getElementById("school-home-badge")!;
+const schoolListEl = document.getElementById("school-list")!;
+const schoolCityButtonsEl = document.getElementById("school-city-buttons")!;
 const layerPillsEl = document.getElementById("layer-pills")!;
 const m2CoverageTitleEl = document.getElementById("m2-coverage-title")!;
 const m2CoveragePctEl = document.getElementById("m2-coverage-pct")!;
@@ -188,6 +220,13 @@ const candidateMarker = new maplibregl.Marker({ element: candEl, draggable: true
 let candidateMarkerAttached = false;
 let optPinMarkers: maplibregl.Marker[] = [];
 
+// Schools draggable home pin & active scorecard popup
+const homeEl = document.createElement("div");
+homeEl.className = "home-marker";
+const homeMarker = new maplibregl.Marker({ element: homeEl, draggable: true });
+let homeMarkerAttached = false;
+let activeSchoolPopup: maplibregl.Popup | null = null;
+
 // State & Web Worker coordination
 const worker = new Worker(new URL("./worker/reach.worker.ts", import.meta.url), {
   type: "module",
@@ -196,6 +235,8 @@ const worker = new Worker(new URL("./worker/reach.worker.ts", import.meta.url), 
 let appMode: AppMode = "drive";
 let workerReady = false;
 let m2Ready = false;
+let schoolsReady = false;
+let schoolsCount = 0;
 let mapLoaded = false;
 let requestSeq = 0;
 let inFlight = false;
@@ -207,7 +248,16 @@ let currentCandidate: { lat: number; lon: number } | null = null;
 let rankedSites: RankedSite[] = [];
 let queuedOrigin: { lat: number; lon: number } | null = null;
 let queuedCandidate: { lat: number; lon: number } | null = null;
+let queuedSchoolHome: { lat: number; lon: number } | null = null;
+let schoolTravelMode: SchoolTravelMode = "bike";
+let schoolMaxMin = 10;
+let schoolTypeFilter: SchoolTypeFilter = "all";
+let schoolRankBy: SchoolRankMetric = "gpa";
+let schoolTierFilter: SchoolTierFilter = "top10";
+let currentSchoolHome = { lat: SCHOOL_AREAS[0].lat, lon: SCHOOL_AREAS[0].lon };
+let schoolHomeInFlight = false;
 let lastQueryStartMs = 0;
+let lastSchoolQueryStartMs = 0;
 let lastProbeSentMs = 0;
 let facilityCounts: Record<FacilityLayerId, number> = {
   hospitals: 0,
@@ -358,6 +408,147 @@ function ensureMapLayers(): void {
       "circle-opacity": 0.92,
     },
   });
+
+  // 5. Schools Mode: Top-School Sweet-Spot Zones (Gold/Amber union polygons)
+  map.addSource("schools-zones", { type: "geojson", data: EMPTY_FC });
+  map.addLayer(
+    {
+      id: "schools-zones-fill",
+      type: "fill",
+      source: "schools-zones",
+      layout: { visibility: "none" },
+      paint: {
+        "fill-color": [
+          "case",
+          ["<=", ["get", "thresholdMin"], 5.5], "#eab308",
+          "#f59e0b",
+        ],
+        "fill-opacity": [
+          "case",
+          ["<=", ["get", "thresholdMin"], 5.5], 0.24,
+          0.16,
+        ],
+      },
+    },
+    firstSymbolId,
+  );
+  map.addLayer(
+    {
+      id: "schools-zones-outline",
+      type: "line",
+      source: "schools-zones",
+      layout: { visibility: "none" },
+      paint: {
+        "line-color": "#d97706",
+        "line-width": 1.4,
+        "line-opacity": 0.72,
+      },
+    },
+    firstSymbolId,
+  );
+
+  // 6. Schools Mode: Home Pin exact Walk/Bike reachability ring (Cyan)
+  map.addSource("schools-home", { type: "geojson", data: EMPTY_FC });
+  map.addLayer(
+    {
+      id: "schools-home-fill",
+      type: "fill",
+      source: "schools-home",
+      layout: { visibility: "none" },
+      paint: {
+        "fill-color": "#06b6d4",
+        "fill-opacity": 0.14,
+      },
+    },
+    firstSymbolId,
+  );
+  map.addLayer(
+    {
+      id: "schools-home-outline",
+      type: "line",
+      source: "schools-home",
+      layout: { visibility: "none" },
+      paint: {
+        "line-color": "#0891b2",
+        "line-width": 2.4,
+        "line-opacity": 0.95,
+      },
+    },
+    firstSymbolId,
+  );
+
+  // 7. Schools Mode: All 1,228 Official Ranked Schools
+  map.addSource("schools-points", { type: "geojson", data: EMPTY_FC });
+  map.addLayer({
+    id: "schools-dots",
+    type: "circle",
+    source: "schools-points",
+    layout: { visibility: "none" },
+    paint: {
+      "circle-radius": [
+        "interpolate",
+        ["linear"],
+        ["zoom"],
+        6, ["case", ["==", ["get", "q"], 1], 3.4, 2.0],
+        10, ["case", ["==", ["get", "q"], 1], 6.0, 3.8],
+        13, ["case", ["==", ["get", "q"], 1], 8.2, 5.4],
+      ],
+      "circle-color": [
+        "match",
+        ["get", "band"],
+        3, "#facc15", // Top 10% Gold
+        2, "#34d399", // Top 25% Emerald
+        1, "#60a5fa", // Mid Sky
+        "#94a3b8",    // Lower Slate
+      ],
+      "circle-stroke-color": [
+        "case",
+        ["==", ["get", "q"], 1], "#0f172a",
+        "#ffffff",
+      ],
+      "circle-stroke-width": [
+        "case",
+        ["==", ["get", "q"], 1], 2.0,
+        1.0,
+      ],
+      "circle-opacity": [
+        "case",
+        ["==", ["get", "q"], 1], 0.98,
+        0.58,
+      ],
+    },
+  });
+
+  map.on("mouseenter", "schools-dots", () => {
+    if (appMode === "schools") map.getCanvas().style.cursor = "pointer";
+  });
+  map.on("mouseleave", "schools-dots", () => {
+    map.getCanvas().style.cursor = "";
+  });
+  map.on("click", "schools-dots", (e) => {
+    if (appMode !== "schools") return;
+    const feat = e.features?.[0];
+    if (!feat || feat.geometry.type !== "Point") return;
+    e.originalEvent.stopPropagation();
+    const p = feat.properties as Record<string, unknown>;
+    const [lon, lat] = feat.geometry.coordinates;
+    showSchoolPopup({
+      id: String(p.id ?? ""),
+      n: String(p.n ?? ""),
+      t: Number(p.t) === 1 ? 1 : 0,
+      k: String(p.k ?? ""),
+      a: String(p.a ?? ""),
+      g: Number(p.g ?? 0),
+      e: Number(p.e ?? 0),
+      ue: Number(p.ue ?? 0),
+      sig: Number(p.sig) === 1 ? 1 : 0,
+      rg: Number(p.rg ?? 0),
+      ru: Number(p.ru ?? 0),
+      lat,
+      lon,
+      u: 0,
+    });
+  });
 }
 
 function setSourceData(id: string, data: GeoJSON.FeatureCollection): void {
@@ -379,13 +570,26 @@ function clearOptMarkers(): void {
 
 function syncMapModeVisibility(): void {
   const isDrive = appMode === "drive";
+  const isOpt = appMode === "optimizer";
+  const isSchools = appMode === "schools";
+
   setLayerVisibility("isochrone-fill", isDrive);
   setLayerVisibility("isochrone-outline", isDrive);
-  setLayerVisibility("m2-baseline-fill", !isDrive);
-  setLayerVisibility("m2-baseline-outline", !isDrive);
-  setLayerVisibility("m2-gain-fill", !isDrive);
-  setLayerVisibility("m2-gain-outline", !isDrive);
-  setLayerVisibility("m2-facilities-dots", !isDrive);
+  setLayerVisibility("m2-baseline-fill", isOpt);
+  setLayerVisibility("m2-baseline-outline", isOpt);
+  setLayerVisibility("m2-gain-fill", isOpt);
+  setLayerVisibility("m2-gain-outline", isOpt);
+  setLayerVisibility("m2-facilities-dots", isOpt);
+  setLayerVisibility("schools-zones-fill", isSchools);
+  setLayerVisibility("schools-zones-outline", isSchools);
+  setLayerVisibility("schools-home-fill", isSchools);
+  setLayerVisibility("schools-home-outline", isSchools);
+  setLayerVisibility("schools-dots", isSchools);
+
+  if (activeSchoolPopup && !isSchools) {
+    activeSchoolPopup.remove();
+    activeSchoolPopup = null;
+  }
 
   if (isDrive) {
     originMarker.addTo(map);
@@ -393,11 +597,19 @@ function syncMapModeVisibility(): void {
       candidateMarker.remove();
       candidateMarkerAttached = false;
     }
+    if (homeMarkerAttached) {
+      homeMarker.remove();
+      homeMarkerAttached = false;
+    }
     clearOptMarkers();
     mobileLegendEl.innerHTML =
       '<span><i class="swatch s15"></i>15</span><span><i class="swatch s30"></i>30</span><span><i class="swatch s45"></i>45</span><span><i class="swatch s60"></i>60m</span>';
-  } else {
+  } else if (isOpt) {
     originMarker.remove();
+    if (homeMarkerAttached) {
+      homeMarker.remove();
+      homeMarkerAttached = false;
+    }
     if (currentCandidate && !candidateMarkerAttached) {
       candidateMarker.setLngLat([currentCandidate.lon, currentCandidate.lat]).addTo(map);
       candidateMarkerAttached = true;
@@ -414,6 +626,19 @@ function syncMapModeVisibility(): void {
       );
     }
     mobileLegendEl.innerHTML = `<span><i class="swatch" style="background:${cfg.color}"></i>Existing</span><span><i class="swatch s15"></i>Gain</span>`;
+  } else {
+    originMarker.remove();
+    if (candidateMarkerAttached) {
+      candidateMarker.remove();
+      candidateMarkerAttached = false;
+    }
+    clearOptMarkers();
+    if (!homeMarkerAttached) {
+      homeMarker.setLngLat([currentSchoolHome.lon, currentSchoolHome.lat]).addTo(map);
+      homeMarkerAttached = true;
+    }
+    mobileLegendEl.innerHTML =
+      '<span><i class="swatch" style="background:#facc15"></i>Top</span><span><i class="swatch" style="background:#06b6d4"></i>Home</span>';
   }
 }
 
@@ -553,6 +778,163 @@ function selectRankedSite(site: RankedSite): void {
   if (isMobileViewport()) setMobileSheetExpanded(false);
 }
 
+// ---------------- Schools Mode Functions ----------------
+function escapeHtml(s: string): string {
+  return s.replace(/[&<>"']/g, (c) =>
+    c === "&" ? "&amp;" : c === "<" ? "&lt;" : c === ">" ? "&gt;" : c === '"' ? "&quot;" : "&#39;",
+  );
+}
+
+function showSchoolPopup(school: SchoolRecord, travelMin?: number): void {
+  if (activeSchoolPopup) activeSchoolPopup.remove();
+  const kind = school.t === 0 ? "Public (Folkeskole)" : "Private / Friskole";
+  const ueStr = `${school.ue >= 0 ? "+" : ""}${school.ue.toFixed(1)}`;
+  const ueCls = school.ue > 0 ? "pos" : school.ue < 0 ? "neg" : "";
+  const modeLabel = schoolTravelMode === "walk" ? "walk" : "bike";
+  const travelLine =
+    travelMin !== undefined
+      ? ` · <strong>${travelMin.toFixed(1)} min ${modeLabel}</strong> from Home`
+      : "";
+  const html = `
+    <div class="sp-title">${escapeHtml(school.n)}</div>
+    <div class="sp-sub">${kind} · ${escapeHtml(school.k)}${school.a ? `<br>${escapeHtml(school.a)}` : ""}</div>
+    <div class="sp-grid">
+      <div class="sp-stat"><span class="sp-stat-lbl">3-Yr GPA</span><span class="sp-stat-val gold">${school.g.toFixed(1)}</span></div>
+      <div class="sp-stat"><span class="sp-stat-lbl">Expected</span><span class="sp-stat-val">${school.e.toFixed(1)}</span></div>
+      <div class="sp-stat"><span class="sp-stat-lbl">Effect (UE)</span><span class="sp-stat-val ${ueCls}">${ueStr}</span></div>
+    </div>
+    <div class="sp-ranks">Rank #${school.rg} GPA · #${school.ru} UE${school.sig ? " (sig.)" : ""}${travelLine}</div>
+  `;
+  activeSchoolPopup = new maplibregl.Popup({
+    className: "school-popup",
+    offset: 12,
+    closeOnClick: true,
+  })
+    .setLngLat([school.lon, school.lat])
+    .setHTML(html)
+    .addTo(map);
+}
+
+function getViewportClipBbox(): readonly [number, number, number, number] | undefined {
+  if (!mapLoaded || map.getZoom() < 9.5) return undefined;
+  const b = map.getBounds();
+  const lonPad = (b.getEast() - b.getWest()) * 0.22;
+  const latPad = (b.getNorth() - b.getSouth()) * 0.22;
+  return [
+    Math.max(7.8, b.getWest() - lonPad),
+    Math.max(54.3, b.getSouth() - latPad),
+    Math.min(15.6, b.getEast() + lonPad),
+    Math.min(58.0, b.getNorth() + latPad),
+  ];
+}
+
+function requestSchoolZones(): void {
+  if (!workerReady || !schoolsReady) return;
+  postWorker({
+    type: "schools-zones",
+    requestId: ++requestSeq,
+    travelMode: schoolTravelMode,
+    maxTimeSec: schoolMaxMin * 60,
+    schoolType: schoolTypeFilter,
+    rankBy: schoolRankBy,
+    tier: schoolTierFilter,
+    clipBbox: getViewportClipBbox(),
+  });
+}
+
+function requestSchoolHome(lat: number, lon: number, moveMarker = true): void {
+  currentSchoolHome = { lat, lon };
+  if (moveMarker) {
+    homeMarker.setLngLat([lon, lat]);
+    if (!homeMarkerAttached && appMode === "schools") {
+      homeMarker.addTo(map);
+      homeMarkerAttached = true;
+    }
+  }
+  if (!workerReady || !schoolsReady) return;
+  if (schoolHomeInFlight) {
+    queuedSchoolHome = { lat, lon };
+    return;
+  }
+  schoolHomeInFlight = true;
+  queuedSchoolHome = null;
+  lastSchoolQueryStartMs = performance.now();
+  postWorker({
+    type: "schools-home",
+    requestId: ++requestSeq,
+    lat,
+    lon,
+    travelMode: schoolTravelMode,
+    maxTimeSec: schoolMaxMin * 60,
+    schoolType: schoolTypeFilter,
+    rankBy: schoolRankBy,
+    tier: schoolTierFilter,
+  });
+}
+
+function renderReachableSchools(
+  reachable: ReachableSchool[],
+  qualifyingCount: number,
+  roundTripMs: number,
+): void {
+  const modeWord = schoolTravelMode === "walk" ? "walk" : "bike";
+  schoolHomeTitleEl.textContent = `Reachable ≤ ${schoolMaxMin}m ${modeWord}`;
+  schoolHomeBadgeEl.textContent =
+    reachable.length > 0
+      ? `${reachable.length} found (${qualifyingCount} top) · ${roundTripMs.toFixed(1)} ms`
+      : `0 found · ${roundTripMs.toFixed(1)} ms`;
+
+  if (appMode === "schools") {
+    mobileLatencyEl.textContent =
+      qualifyingCount > 0 ? `${qualifyingCount} top` : `${reachable.length} sch`;
+  }
+
+  schoolListEl.innerHTML = "";
+  if (reachable.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "school-empty";
+    empty.textContent = `No matching schools within ${schoolMaxMin} min ${modeWord} of this Home pin. Try moving into a gold zone or switching to Bike.`;
+    schoolListEl.appendChild(empty);
+    return;
+  }
+
+  const maxShown = 25;
+  for (const item of reachable.slice(0, maxShown)) {
+    const s = item.school;
+    const rankNum = schoolRankBy === "gpa" ? s.rg : s.ru;
+    const ueStr = `${s.ue >= 0 ? "+" : ""}${s.ue.toFixed(1)}`;
+    const primaryScore = schoolRankBy === "gpa" ? `${s.g.toFixed(1)}` : `${ueStr} UE`;
+    const subMetric =
+      schoolRankBy === "gpa"
+        ? `UE ${ueStr} · exp ${s.e.toFixed(1)}`
+        : `GPA ${s.g.toFixed(1)} · exp ${s.e.toFixed(1)}`;
+
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = item.qualifying ? "school-item qualifying" : "school-item";
+    btn.innerHTML = `
+      <span class="school-rank-pill">#${rankNum}</span>
+      <span class="school-info">
+        <span class="school-name-line">
+          <span class="school-name">${escapeHtml(s.n)}</span>
+          <span class="school-kind ${s.t === 0 ? "pub" : "priv"}">${s.t === 0 ? "Pub" : "Priv"}</span>
+        </span>
+        <span class="school-meta">${subMetric} · ${escapeHtml(s.k)}</span>
+      </span>
+      <span class="school-scores">
+        <span class="school-gpa">${primaryScore}</span>
+        <span class="school-time">${item.travelMin.toFixed(1)}m ${modeWord}</span>
+      </span>
+    `;
+    btn.addEventListener("click", () => {
+      map.easeTo({ center: [s.lon, s.lat], zoom: Math.max(map.getZoom(), 13.0), duration: 400 });
+      showSchoolPopup(s, item.travelMin);
+      if (isMobileViewport()) setMobileSheetExpanded(false);
+    });
+    schoolListEl.appendChild(btn);
+  }
+}
+
 // Pending data if map hasn't fired "load" yet
 let pendingDriveGeojson: GeoJSON.FeatureCollection | null = null;
 
@@ -569,10 +951,12 @@ worker.onmessage = (event: MessageEvent<WorkerResponse>) => {
   if (msg.type === "ready") {
     workerReady = true;
     m2Ready = msg.m2Ready;
+    schoolsReady = msg.schoolsReady;
+    schoolsCount = msg.schoolsCount;
     facilityCounts = msg.facilityCounts;
     spinner.hidden = true;
     statusRow.classList.add("ready");
-    statusText.textContent = `Graph ready · ${(msg.byteLength / (1024 * 1024)).toFixed(1)} MB loaded in ${(msg.fetchMs + msg.parseMs).toFixed(0)} ms`;
+    statusText.textContent = `Graph ready · ${(msg.byteLength / (1024 * 1024)).toFixed(1)} MB · ${schoolsCount.toLocaleString()} official schools`;
     metricGraph.textContent = `${(msg.nodeCount / 1000).toFixed(0)}k nodes`;
     metricsEl.hidden = false;
     renderLayerPills();
@@ -581,8 +965,11 @@ worker.onmessage = (event: MessageEvent<WorkerResponse>) => {
     queuedOrigin = null;
     if (appMode === "drive") {
       requestIsochrone(initial.lat, initial.lon);
-    } else {
+    } else if (appMode === "optimizer") {
       requestM2Baseline();
+    } else {
+      requestSchoolZones();
+      requestSchoolHome(currentSchoolHome.lat, currentSchoolHome.lon, true);
     }
     return;
   }
@@ -689,6 +1076,36 @@ worker.onmessage = (event: MessageEvent<WorkerResponse>) => {
       renderImpactCard(top, msg.elapsedMs);
       map.easeTo({ center: [top.lon, top.lat], zoom: 9.0, duration: 550 });
     }
+    return;
+  }
+
+  if (msg.type === "schools-zones") {
+    setSourceData("schools-zones", msg.zonesGeojson as unknown as GeoJSON.FeatureCollection);
+    setSourceData("schools-points", msg.schoolsGeojson);
+    syncMapModeVisibility();
+    const modeWord = msg.travelMode === "walk" ? "walk" : "bike";
+    schoolZoneSummaryEl.textContent =
+      `${msg.qualifyingCount.toLocaleString()} ${msg.tierSummary} · ≤${Math.round(msg.maxTimeSec / 60)}m ${modeWord} zones · ${msg.totalMs.toFixed(0)} ms`;
+    if (appMode === "schools") {
+      statusText.textContent = `${msg.totalTypedCount.toLocaleString()} schools shown · ${msg.qualifyingCount} highlighted (${msg.solveMs.toFixed(1)} ms Dijkstra)`;
+    }
+    return;
+  }
+
+  if (msg.type === "schools-home") {
+    schoolHomeInFlight = false;
+    const roundTripMs = performance.now() - lastSchoolQueryStartMs;
+    if (msg.homeGeojson) {
+      setSourceData("schools-home", msg.homeGeojson as unknown as GeoJSON.FeatureCollection);
+    } else {
+      setSourceData("schools-home", EMPTY_FC);
+    }
+    renderReachableSchools(msg.reachable, msg.qualifyingReachableCount, roundTripMs);
+    if (queuedSchoolHome && appMode === "schools") {
+      const next = queuedSchoolHome;
+      queuedSchoolHome = null;
+      requestSchoolHome(next.lat, next.lon, false);
+    }
   }
 };
 
@@ -707,10 +1124,37 @@ map.on("click", (e) => {
   if (appMode === "drive") {
     clearActivePreset();
     requestIsochrone(e.lngLat.lat, e.lngLat.lng, true);
-  } else {
+  } else if (appMode === "optimizer") {
     m2RankedListEl.querySelectorAll(".ranked-item").forEach((el) => el.classList.remove("active"));
     requestM2Candidate(e.lngLat.lat, e.lngLat.lng, true);
+  } else {
+    // Ignore clicks on school dots (handled by layer click handler)
+    const hit = map.queryRenderedFeatures(e.point, { layers: ["schools-dots"] });
+    if (hit.length > 0) return;
+    requestSchoolHome(e.lngLat.lat, e.lngLat.lng, true);
   }
+});
+
+let schoolMoveDebounce: number | null = null;
+map.on("moveend", () => {
+  if (appMode !== "schools" || !workerReady || !schoolsReady) return;
+  if (schoolMoveDebounce !== null) window.clearTimeout(schoolMoveDebounce);
+  schoolMoveDebounce = window.setTimeout(() => {
+    schoolMoveDebounce = null;
+    requestSchoolZones();
+  }, 120);
+});
+
+homeMarker.on("drag", () => {
+  if (appMode !== "schools") return;
+  const ll = homeMarker.getLngLat();
+  requestSchoolHome(ll.lat, ll.lng, false);
+});
+
+homeMarker.on("dragend", () => {
+  if (appMode !== "schools") return;
+  const ll = homeMarker.getLngLat();
+  requestSchoolHome(ll.lat, ll.lng, false);
 });
 
 originMarker.on("drag", () => {
@@ -755,14 +1199,20 @@ function setAppMode(mode: AppMode): void {
   if (appMode === mode) return;
   appMode = mode;
   const isDrive = mode === "drive";
+  const isOpt = mode === "optimizer";
+  const isSchools = mode === "schools";
 
   tabDriveBtn.classList.toggle("active", isDrive);
   tabDriveBtn.setAttribute("aria-selected", String(isDrive));
-  tabOptBtn.classList.toggle("active", !isDrive);
-  tabOptBtn.setAttribute("aria-selected", String(!isDrive));
+  tabOptBtn.classList.toggle("active", isOpt);
+  tabOptBtn.setAttribute("aria-selected", String(isOpt));
+  tabSchoolsBtn.classList.toggle("active", isSchools);
+  tabSchoolsBtn.setAttribute("aria-selected", String(isSchools));
 
+  trafficPanelEl.hidden = isSchools;
   panelDriveEl.hidden = !isDrive;
-  panelOptEl.hidden = isDrive;
+  panelOptEl.hidden = !isOpt;
+  panelSchoolsEl.hidden = !isSchools;
   probePill.hidden = true;
 
   syncMapModeVisibility();
@@ -770,16 +1220,80 @@ function setAppMode(mode: AppMode): void {
 
   if (isDrive) {
     requestIsochrone(currentOrigin.lat, currentOrigin.lon, true);
-  } else {
+  } else if (isOpt) {
     // Zoom out slightly to show all of Denmark when entering Optimizer mode
     map.easeTo({ center: [10.6, 55.95], zoom: isMobileViewport() ? 6.1 : 6.9, duration: 550 });
     requestM2Baseline();
+    if (isMobileViewport()) setMobileSheetExpanded(true);
+  } else {
+    map.easeTo({
+      center: [currentSchoolHome.lon, currentSchoolHome.lat],
+      zoom: Math.max(map.getZoom(), isMobileViewport() ? 11.4 : 12.2),
+      duration: 550,
+    });
+    requestSchoolZones();
+    requestSchoolHome(currentSchoolHome.lat, currentSchoolHome.lon, true);
     if (isMobileViewport()) setMobileSheetExpanded(true);
   }
 }
 
 tabDriveBtn.addEventListener("click", () => setAppMode("drive"));
 tabOptBtn.addEventListener("click", () => setAppMode("optimizer"));
+tabSchoolsBtn.addEventListener("click", () => setAppMode("schools"));
+
+// Schools segmented controls
+function bindSegmented(
+  container: HTMLElement,
+  attr: string,
+  onSelect: (val: string) => void,
+): void {
+  container.addEventListener("click", (ev) => {
+    const btn = (ev.target as HTMLElement).closest<HTMLButtonElement>(".seg-btn");
+    if (!btn) return;
+    const val = btn.dataset[attr];
+    if (!val) return;
+    container.querySelectorAll(".seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
+    onSelect(val);
+    syncTrafficUi();
+    requestSchoolZones();
+    requestSchoolHome(currentSchoolHome.lat, currentSchoolHome.lon, false);
+  });
+}
+
+bindSegmented(schoolModeGroupEl, "mode", (v) => {
+  schoolTravelMode = v as SchoolTravelMode;
+});
+bindSegmented(schoolTimeGroupEl, "min", (v) => {
+  schoolMaxMin = Number(v);
+});
+bindSegmented(schoolTypeGroupEl, "stype", (v) => {
+  schoolTypeFilter = v as SchoolTypeFilter;
+});
+bindSegmented(schoolRankGroupEl, "rank", (v) => {
+  schoolRankBy = v as SchoolRankMetric;
+});
+bindSegmented(schoolTierGroupEl, "tier", (v) => {
+  schoolTierFilter = v as SchoolTierFilter;
+});
+
+SCHOOL_AREAS.forEach((area, idx) => {
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = idx === 0 ? "preset-btn active" : "preset-btn";
+  btn.textContent = area.name;
+  btn.addEventListener("click", () => {
+    schoolCityButtonsEl.querySelectorAll(".preset-btn").forEach((el) => el.classList.remove("active"));
+    btn.classList.add("active");
+    map.easeTo({
+      center: [area.lon, area.lat],
+      zoom: isMobileViewport() ? area.zoom - 0.5 : area.zoom,
+      duration: 500,
+    });
+    requestSchoolHome(area.lat, area.lon, true);
+    if (isMobileViewport()) setMobileSheetExpanded(false);
+  });
+  schoolCityButtonsEl.appendChild(btn);
+});
 
 // Facility layer selector (Milestone 2)
 function renderLayerPills(): void {
@@ -857,11 +1371,13 @@ function syncTrafficUi(): void {
     ? `${meta.label} (${meta.window}) · ${meta.description}`
     : "Traffic off · Uncongested free-flow estimate";
   sheetSummaryEl.textContent =
-    appMode === "optimizer"
-      ? `${FACILITY_LAYERS[selectedLayer].label} · ${trafficEnabled ? meta.shortLabel : "Free-Flow"}`
-      : trafficEnabled
-        ? `${meta.label} (${meta.window})`
-        : "Free-Flow · Traffic Off";
+    appMode === "schools"
+      ? `Schools · ≤${schoolMaxMin}m ${schoolTravelMode === "walk" ? "Walk" : "Bike"} · ${schoolRankBy.toUpperCase()}`
+      : appMode === "optimizer"
+        ? `${FACILITY_LAYERS[selectedLayer].label} · ${trafficEnabled ? meta.shortLabel : "Free-Flow"}`
+        : trafficEnabled
+          ? `${meta.label} (${meta.window})`
+          : "Free-Flow · Traffic Off";
 
   timePillsEl.querySelectorAll<HTMLButtonElement>(".time-pill").forEach((btn) => {
     const id = btn.dataset.profileId as TrafficProfileId;
@@ -904,10 +1420,11 @@ trafficToggle.addEventListener("change", () => {
 
 syncTrafficUi();
 
-// Kick off graph + Milestone 2 data load in Web Worker immediately
+// Kick off graph + Milestone 2 + official 2026 schools data load in Web Worker immediately
 postWorker({
   type: "init",
   graphUrl: GRAPH_URL,
   popUrl: POP_URL,
   facilitiesUrl: FACILITIES_URL,
+  schoolsUrl: SCHOOLS_URL,
 });
