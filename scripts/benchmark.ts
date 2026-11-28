@@ -15,13 +15,13 @@ const GRAPH_PATH = path.resolve(process.cwd(), "data/denmark-car.bin");
 const COPENHAGEN_CENTER = { name: "Copenhagen Center (Rådhuspladsen)", lat: 55.6761, lon: 12.5683 };
 
 const CHECKPOINT_CITIES = [
-  { name: "Roskilde", lat: 55.6415, lon: 12.0803, expectedMin: [25, 38] as const },
-  { name: "Køge", lat: 55.4580, lon: 12.1821, expectedMin: [30, 44] as const },
-  { name: "Helsingør", lat: 56.0361, lon: 12.6136, expectedMin: [35, 50] as const },
-  { name: "Hillerød", lat: 55.9279, lon: 12.3008, expectedMin: [30, 45] as const },
-  { name: "Ringsted", lat: 55.4426, lon: 11.7901, expectedMin: [42, 58] as const },
-  { name: "Slagelse", lat: 55.4028, lon: 11.3546, expectedMin: [55, 74] as const },
-  { name: "Odense", lat: 55.4038, lon: 10.4024, expectedMin: [92, 120] as const },
+  { name: "Roskilde", lat: 55.6415, lon: 12.0803, expectedMin: [34, 44] as const },
+  { name: "Køge", lat: 55.4580, lon: 12.1821, expectedMin: [37, 46] as const },
+  { name: "Helsingør", lat: 56.0361, lon: 12.6136, expectedMin: [40, 51] as const },
+  { name: "Hillerød", lat: 55.9279, lon: 12.3008, expectedMin: [34, 45] as const },
+  { name: "Ringsted", lat: 55.4426, lon: 11.7901, expectedMin: [46, 56] as const },
+  { name: "Slagelse", lat: 55.4028, lon: 11.3546, expectedMin: [61, 73] as const },
+  { name: "Odense", lat: 55.4038, lon: 10.4024, expectedMin: [104, 120] as const },
 ];
 
 const EXTRA_ORIGINS = [

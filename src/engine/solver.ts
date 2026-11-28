@@ -23,6 +23,8 @@ export interface ReachQueryOptions {
   baselineDist?: Uint32Array;
   /** Optional edge mask (1 = blocked road closure for Milestone 3). */
   blockedEdges?: Uint8Array;
+  /** Optional override edge costs (e.g. historical time-of-day traffic profile). */
+  edgeCost?: Uint16Array;
   /** Force a specific queue strategy (default: 'auto' chooses Dial's for <= 2h, 4-ary heap otherwise). */
   algorithm?: "auto" | "dial" | "heap";
 }
@@ -116,10 +118,12 @@ export class ReachSolver {
         ? maxCost < MAX_DIAL_BUCKETS
         : requested === "auto" && maxCost < MAX_DIAL_BUCKETS;
 
+    const edgeCost = options.edgeCost ?? this.graph.edgeCost;
+
     if (useDial) {
-      return this.solveDial(sources, maxCost, options.baselineDist, options.blockedEdges);
+      return this.solveDial(sources, maxCost, edgeCost, options.baselineDist, options.blockedEdges);
     }
-    return this.solveHeap(sources, maxCost, options.baselineDist, options.blockedEdges);
+    return this.solveHeap(sources, maxCost, edgeCost, options.baselineDist, options.blockedEdges);
   }
 
   /**
@@ -150,6 +154,7 @@ export class ReachSolver {
   private solveDial(
     sources: readonly SourceSeed[],
     maxCost: number,
+    edgeCost: Uint16Array,
     baselineDist?: Uint32Array,
     blockedEdges?: Uint8Array,
   ): ReachResult {
@@ -157,7 +162,7 @@ export class ReachSolver {
     const gen = this.nextGeneration();
     const scale = this.graph.costUnitScale;
 
-    const { headOffsets, edgeTarget, edgeCost } = this.graph;
+    const { headOffsets, edgeTarget } = this.graph;
     const dist = this.dist;
     const visitedGen = this.visitedGen;
     const settledNodes = this.settledNodes;
@@ -325,6 +330,7 @@ export class ReachSolver {
   private solveHeap(
     sources: readonly SourceSeed[],
     maxCost: number,
+    edgeCost: Uint16Array,
     baselineDist?: Uint32Array,
     blockedEdges?: Uint8Array,
   ): ReachResult {
@@ -333,7 +339,7 @@ export class ReachSolver {
     const gen = this.nextGeneration();
     const scale = this.graph.costUnitScale;
 
-    const { headOffsets, edgeTarget, edgeCost } = this.graph;
+    const { headOffsets, edgeTarget } = this.graph;
     const dist = this.dist;
     const visitedGen = this.visitedGen;
     const settledNodes = this.settledNodes;

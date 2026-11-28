@@ -13,6 +13,7 @@ data/denmark-car.bin (23.4 MB RCH1 binary CSR graph)
    ▼
 Browser Web Worker (src/worker/reach.worker.ts)
    ├─ format.ts   Zero-copy TypedArray views + O(1) spatial grid snapping
+   ├─ traffic.ts  Client-side historical time-of-day traffic profiles (Night / 08:00 / 12:00 / 16:30 / 20:00)
    ├─ solver.ts   Exact intrusive Dial's bucket queue (≤2h) + 4-ary min-heap (>2h)
    │              Multi-source & early-stopping baselineDist ready for Milestone 2
    └─ contour.ts  2D scalar-field splatting + bounded Chamfer propagation + Marching Squares
@@ -40,24 +41,28 @@ MapLibre GL JS (src/main.ts) — live 15 / 30 / 45 / 60-min isochrones + hover d
   - 5-city multi-source 1-hour solve (`614,291` nodes): **`26.6 ms`**
   - New candidate pin delta evaluation (Ringsted early-stop, `106,558` improved nodes): **`8.5 ms`**
 
-### Travel Time Verification (from Copenhagen Center)
-| Destination | Computed | Typical Real-World |
-| --- | ---: | ---: |
-| Roskilde | 35.6 min | 25–38 min |
-| Hillerød | 36.2 min | 30–45 min |
-| Køge | 38.8 min | 30–44 min |
-| Helsingør | 41.6 min | 35–50 min |
-| Ringsted | 47.7 min | 42–58 min |
-| Slagelse | 62.5 min | 55–74 min |
-| Odense | 106.3 min | 92–120 min |
+### Travel Time Verification (from Copenhagen Center `55.6761, 12.5683`)
+Validated against live Google Maps (normal traffic), OSRM, and Valhalla (`npm run verify:accuracy`):
+
+| Destination | `reach1s` | Google Maps | Δ vs GMaps | OSRM | Valhalla |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Roskilde | 38.6 min | 40.0 min | -3.5% | 37.5 min | 40.4 min |
+| Køge | 41.7 min | 42.0 min | -0.6% | 41.1 min | 45.0 min |
+| Helsingør | 44.8 min | 47.0 min | -4.7% | 43.2 min | 46.8 min |
+| Ringsted | 50.9 min | 51.0 min | -0.2% | 52.4 min | 53.4 min |
+| Slagelse | 66.2 min | 67.0 min | -1.2% | 69.8 min | 69.3 min |
+| Odense | 111.7 min | 112.0 min | -0.3% | 118.2 min | 118.6 min |
+
+**Google Maps MAPE (6 routes): `1.74%`**
 
 ## Quickstart
 
 ```bash
 npm install
-npm run data:denmark   # downloads Geofabrik Denmark PBF (~476 MB) & compiles data/denmark-car.bin
-npm run bench          # runs accuracy + latency benchmark suite
-npm run dev            # opens interactive MapLibre GL JS app at http://localhost:5173
+npm run data:denmark     # downloads Geofabrik Denmark PBF (~476 MB) & compiles data/denmark-car.bin
+npm run bench            # runs latency benchmark suite (~16 ms end-to-end)
+npm run verify:accuracy  # compares 18 Danish routes vs Google Maps, OSRM, and Valhalla
+npm run dev              # opens interactive MapLibre GL JS app at http://localhost:5173
 ```
 
 ## Vision & Milestones

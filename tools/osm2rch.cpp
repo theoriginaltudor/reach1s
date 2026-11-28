@@ -312,64 +312,64 @@ bool evaluateWay(
 
   if (highway == "motorway") {
     rc = RC_MOTORWAY;
-    defaultEffSpeed = 108.0f;
-    speedFactor = 0.93f;
-    maxCap = 122.0f;
+    defaultEffSpeed = 104.0f;
+    speedFactor = 0.90f;
+    maxCap = 117.0f;
   } else if (highway == "motorway_link") {
     rc = RC_MOTORWAY_LINK;
-    defaultEffSpeed = 55.0f;
-    speedFactor = 0.78f;
-    maxCap = 78.0f;
+    defaultEffSpeed = 52.0f;
+    speedFactor = 0.75f;
+    maxCap = 75.0f;
   } else if (highway == "trunk") {
     rc = RC_TRUNK;
-    defaultEffSpeed = 82.0f;
-    speedFactor = 0.88f;
-    maxCap = 104.0f;
+    defaultEffSpeed = 78.0f;
+    speedFactor = 0.86f;
+    maxCap = 100.0f;
   } else if (highway == "trunk_link") {
     rc = RC_TRUNK_LINK;
-    defaultEffSpeed = 46.0f;
-    speedFactor = 0.76f;
-    maxCap = 68.0f;
+    defaultEffSpeed = 44.0f;
+    speedFactor = 0.75f;
+    maxCap = 65.0f;
   } else if (highway == "primary") {
     rc = RC_PRIMARY;
-    defaultEffSpeed = 65.0f;
-    speedFactor = 0.83f;
-    maxCap = 86.0f;
+    defaultEffSpeed = 62.0f;
+    speedFactor = 0.80f;
+    maxCap = 82.0f;
   } else if (highway == "primary_link") {
     rc = RC_PRIMARY_LINK;
-    defaultEffSpeed = 40.0f;
-    speedFactor = 0.76f;
-    maxCap = 62.0f;
+    defaultEffSpeed = 38.0f;
+    speedFactor = 0.75f;
+    maxCap = 60.0f;
   } else if (highway == "secondary") {
     rc = RC_SECONDARY;
-    defaultEffSpeed = 58.0f;
-    speedFactor = 0.81f;
-    maxCap = 80.0f;
+    defaultEffSpeed = 54.0f;
+    speedFactor = 0.78f;
+    maxCap = 78.0f;
   } else if (highway == "secondary_link") {
     rc = RC_SECONDARY_LINK;
-    defaultEffSpeed = 38.0f;
-    speedFactor = 0.76f;
-    maxCap = 58.0f;
+    defaultEffSpeed = 35.0f;
+    speedFactor = 0.75f;
+    maxCap = 55.0f;
   } else if (highway == "tertiary") {
     rc = RC_TERTIARY;
-    defaultEffSpeed = 46.0f;
-    speedFactor = 0.77f;
-    maxCap = 72.0f;
+    defaultEffSpeed = 44.0f;
+    speedFactor = 0.74f;
+    maxCap = 70.0f;
   } else if (highway == "tertiary_link") {
     rc = RC_TERTIARY_LINK;
-    defaultEffSpeed = 32.0f;
-    speedFactor = 0.74f;
-    maxCap = 52.0f;
+    defaultEffSpeed = 30.0f;
+    speedFactor = 0.72f;
+    maxCap = 50.0f;
   } else if (highway == "unclassified") {
     rc = RC_UNCLASSIFIED;
-    defaultEffSpeed = 40.0f;
-    speedFactor = 0.72f;
-    maxCap = 66.0f;
+    defaultEffSpeed = 38.0f;
+    speedFactor = 0.70f;
+    maxCap = 64.0f;
   } else if (highway == "residential") {
     rc = RC_RESIDENTIAL;
-    defaultEffSpeed = 28.0f;
-    speedFactor = 0.68f;
-    maxCap = 46.0f;
+    defaultEffSpeed = 26.0f;
+    speedFactor = 0.65f;
+    maxCap = 45.0f;
   } else if (highway == "living_street") {
     rc = RC_LIVING_STREET;
     defaultEffSpeed = 12.0f;
@@ -421,7 +421,7 @@ bool evaluateWay(
     effSpeed = std::min(maxCap, posted * speedFactor);
     // Extra urban realism for 50 km/h city roads (signals, crosswalks, cyclists)
     if (posted <= 50.0f && rc >= RC_PRIMARY && rc <= RC_RESIDENTIAL) {
-      effSpeed = std::min(effSpeed, posted * 0.74f);
+      effSpeed = std::min(effSpeed, posted * 0.68f);
     }
   }
 
@@ -975,9 +975,9 @@ int main(int argc, char** argv) {
         if (w.flags & FLAG_FERRY) return 0.0f;
         if (touchCount[targetNode] <= 2) return 0.0f;
         if (w.roadClass <= RC_TRUNK_LINK) return 0.0f;
-        if (w.roadClass <= RC_SECONDARY_LINK) return 0.8f;
-        if (w.roadClass <= RC_TERTIARY_LINK) return 1.2f;
-        return 1.8f;
+        if (w.roadClass <= RC_SECONDARY_LINK) return 1.2f;
+        if (w.roadClass <= RC_TERTIARY_LINK) return 1.8f;
+        return 2.5f;
       };
 
       auto toDecisec = [](float s) -> uint16_t {

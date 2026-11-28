@@ -20,3 +20,10 @@ export {
   type IsochroneFeature,
   type IsochroneCollection,
 } from "./contour.ts";
+
+export {
+  TRAFFIC_PROFILES,
+  HistoricalTrafficModel,
+  type TrafficProfileId,
+  type TrafficProfileMeta,
+} from "./traffic.ts";

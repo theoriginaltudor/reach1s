@@ -1,5 +1,6 @@
 import maplibregl from "maplibre-gl";
 import "./style.css";
+import { TRAFFIC_PROFILES, type TrafficProfileId } from "./engine/traffic.ts";
 import type { WorkerRequest, WorkerResponse } from "./worker/reach.worker.ts";
 
 const GRAPH_URL = "/data/denmark-car.bin";
@@ -34,6 +35,10 @@ const metricGraph = document.getElementById("metric-graph")!;
 const presetButtonsEl = document.getElementById("preset-buttons")!;
 const probePill = document.getElementById("probe-pill")!;
 const probeText = document.getElementById("probe-text")!;
+const trafficToggle = document.getElementById("traffic-toggle") as HTMLInputElement;
+const trafficToggleLabel = document.getElementById("traffic-toggle-label")!;
+const timePillsEl = document.getElementById("time-pills")!;
+const trafficNoteEl = document.getElementById("traffic-note")!;
 
 // Initialize MapLibre with free, zero-API-key OpenFreeMap Positron vector basemap
 const map = new maplibregl.Map({
@@ -61,15 +66,23 @@ let workerReady = false;
 let mapLoaded = false;
 let requestSeq = 0;
 let inFlight = false;
+let currentOrigin: { lat: number; lon: number } = { lat: PRESETS[0].lat, lon: PRESETS[0].lon };
+let trafficEnabled = true;
+let selectedTimeProfile: TrafficProfileId = "midday";
 let queuedOrigin: { lat: number; lon: number } | null = null;
 let lastQueryStartMs = 0;
 let lastProbeSentMs = 0;
+
+function getEffectiveTrafficProfile(): TrafficProfileId {
+  return trafficEnabled ? selectedTimeProfile : "free-flow";
+}
 
 function postWorker(msg: WorkerRequest): void {
   worker.postMessage(msg);
 }
 
 function requestIsochrone(lat: number, lon: number, moveMarker = true): void {
+  currentOrigin = { lat, lon };
   if (moveMarker) {
     originMarker.setLngLat([lon, lat]);
   }
@@ -91,6 +104,7 @@ function requestIsochrone(lat: number, lon: number, moveMarker = true): void {
     lat,
     lon,
     thresholdsSec: THRESHOLDS_SEC,
+    trafficProfileId: getEffectiveTrafficProfile(),
   });
 }
 
@@ -302,6 +316,47 @@ PRESETS.forEach((city, idx) => {
   });
   presetButtonsEl.appendChild(btn);
 });
+
+// Historical traffic toggle & time-of-day selector
+function syncTrafficUi(): void {
+  const effectiveId = getEffectiveTrafficProfile();
+  const meta = TRAFFIC_PROFILES.find((p) => p.id === effectiveId)!;
+  trafficToggleLabel.textContent = trafficEnabled ? "On" : "Off";
+  trafficNoteEl.textContent = trafficEnabled
+    ? `${meta.label} (${meta.window}) · ${meta.description}`
+    : "Traffic off · Uncongested free-flow estimate";
+
+  timePillsEl.querySelectorAll<HTMLButtonElement>(".time-pill").forEach((btn) => {
+    const id = btn.dataset.profileId as TrafficProfileId;
+    btn.disabled = !trafficEnabled;
+    btn.classList.toggle("active", trafficEnabled && id === selectedTimeProfile);
+  });
+}
+
+TRAFFIC_PROFILES.forEach((profile) => {
+  const btn = document.createElement("button");
+  const isPeak = profile.id === "morning-peak" || profile.id === "evening-peak";
+  btn.className = isPeak ? "time-pill peak" : "time-pill";
+  btn.dataset.profileId = profile.id;
+  btn.textContent = profile.shortLabel;
+  btn.title = `${profile.label} (${profile.window})`;
+  btn.addEventListener("click", () => {
+    selectedTimeProfile = profile.id;
+    trafficEnabled = true;
+    trafficToggle.checked = true;
+    syncTrafficUi();
+    requestIsochrone(currentOrigin.lat, currentOrigin.lon, false);
+  });
+  timePillsEl.appendChild(btn);
+});
+
+trafficToggle.addEventListener("change", () => {
+  trafficEnabled = trafficToggle.checked;
+  syncTrafficUi();
+  requestIsochrone(currentOrigin.lat, currentOrigin.lon, false);
+});
+
+syncTrafficUi();
 
 // Kick off graph load in Web Worker immediately
 postWorker({ type: "init", graphUrl: GRAPH_URL });

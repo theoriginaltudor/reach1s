@@ -5,9 +5,11 @@ import {
   snapToNearestNode,
   ReachSolver,
   buildIsochroneContours,
+  HistoricalTrafficModel,
   type RoadGraph,
   type SnapResult,
   type IsochroneCollection,
+  type TrafficProfileId,
 } from "../engine/index.ts";
 
 export interface InitRequest {
@@ -21,6 +23,7 @@ export interface QueryRequest {
   lat: number;
   lon: number;
   thresholdsSec: number[];
+  trafficProfileId: TrafficProfileId;
 }
 
 export interface ProbeRequest {
@@ -49,10 +52,12 @@ export interface ErrorResponse {
 export interface QueryResponse {
   type: "result";
   requestId: number;
+  trafficProfileId: TrafficProfileId;
   snap: SnapResult | null;
   geojson: IsochroneCollection | null;
   stats: {
     snapMs: number;
+    trafficMs: number;
     solveMs: number;
     contourMs: number;
     totalMs: number;
@@ -76,6 +81,7 @@ export type WorkerResponse = InitResponse | ErrorResponse | QueryResponse | Prob
 
 let graph: RoadGraph | null = null;
 let solver: ReachSolver | null = null;
+let trafficModel: HistoricalTrafficModel | null = null;
 let hasSolved = false;
 
 self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
@@ -94,6 +100,7 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
       const tParse0 = performance.now();
       graph = parseRchGraph(buffer);
       solver = new ReachSolver(graph);
+      trafficModel = new HistoricalTrafficModel(graph);
       hasSolved = false;
       const parseMs = performance.now() - tParse0;
 
@@ -111,7 +118,7 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
     }
 
     if (msg.type === "query") {
-      if (!graph || !solver) {
+      if (!graph || !solver || !trafficModel) {
         throw new Error("Graph not initialized");
       }
       const tTotal0 = performance.now();
@@ -123,10 +130,12 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
         const out: QueryResponse = {
           type: "result",
           requestId: msg.requestId,
+          trafficProfileId: msg.trafficProfileId,
           snap: null,
           geojson: null,
           stats: {
             snapMs,
+            trafficMs: 0,
             solveMs: 0,
             contourMs: 0,
             totalMs: performance.now() - tTotal0,
@@ -141,8 +150,12 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
         return;
       }
 
+      const tTraffic0 = performance.now();
+      const edgeCost = trafficModel.getEdgeCosts(msg.trafficProfileId);
+      const trafficMs = performance.now() - tTraffic0;
+
       const maxTimeSec = Math.max(...msg.thresholdsSec, 3600);
-      const reach = solver.solve([{ node: snap.node }], { maxTimeSec });
+      const reach = solver.solve([{ node: snap.node }], { maxTimeSec, edgeCost });
       hasSolved = true;
 
       const geojson = buildIsochroneContours(graph, reach, {
@@ -153,10 +166,12 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
       const out: QueryResponse = {
         type: "result",
         requestId: msg.requestId,
+        trafficProfileId: msg.trafficProfileId,
         snap,
         geojson,
         stats: {
           snapMs,
+          trafficMs,
           solveMs: reach.elapsedMs,
           contourMs: geojson.meta.contourMs,
           totalMs,
