@@ -15,15 +15,33 @@ import type {
   SchoolRecord,
   ReachableSchool,
 } from "./engine/schools.ts";
+import type {
+  AvoidAreasDataset,
+  IncomeDataset,
+  ScoredHouse,
+} from "./engine/livability.ts";
 import type { WorkerRequest, WorkerResponse } from "./worker/reach.worker.ts";
 
 const GRAPH_URL = "/data/denmark-car.bin";
 const POP_URL = "/data/denmark-pop.bin";
 const FACILITIES_URL = "/data/denmark-facilities.json";
 const SCHOOLS_URL = "/data/denmark-schools.json";
+const INCOME_URL = "/data/denmark-income.geojson";
+const AVOID_URL = "/data/denmark-avoid-areas.json";
+const HOUSES_URL = "/data/denmark-houses.json";
 const THRESHOLDS_SEC = [900, 1800, 2700, 3600]; // 15, 30, 45, 60 min
 
-type AppMode = "drive" | "optimizer" | "schools";
+type AppMode = "spot" | "schools" | "drive" | "optimizer";
+
+const WORK_PRESETS: readonly { name: string; lat: number; lon: number; zoom: number }[] = [
+  { name: "CPH Center", lat: 55.6761, lon: 12.5683, zoom: 9.2 },
+  { name: "Lyngby / DTU", lat: 55.7856, lon: 12.5214, zoom: 9.4 },
+  { name: "Ballerup", lat: 55.7314, lon: 12.3633, zoom: 9.3 },
+  { name: "Ørestad", lat: 55.6295, lon: 12.5790, zoom: 9.2 },
+  { name: "Aarhus", lat: 56.1572, lon: 10.2107, zoom: 9.2 },
+  { name: "Odense", lat: 55.4038, lon: 10.4024, zoom: 9.2 },
+  { name: "Billund", lat: 55.7335, lon: 9.1180, zoom: 9.0 },
+];
 
 const SCHOOL_AREAS: readonly { name: string; lat: number; lon: number; zoom: number }[] = [
   { name: "Østerbro / CPH", lat: 55.7015, lon: 12.5785, zoom: 12.4 },
@@ -149,14 +167,31 @@ const sheetChevronEl = document.getElementById("sheet-chevron")!;
 const mobileLatencyEl = document.getElementById("mobile-latency")!;
 const mobileLegendEl = document.getElementById("mobile-legend")!;
 
-// Mode, Milestone 2 & Schools DOM
+// Mode, Milestone 2, Schools & Spot Finder DOM
+const tabSpotBtn = document.getElementById("tab-spot")!;
 const tabDriveBtn = document.getElementById("tab-drive")!;
 const tabOptBtn = document.getElementById("tab-optimizer")!;
 const tabSchoolsBtn = document.getElementById("tab-schools")!;
 const trafficPanelEl = document.getElementById("traffic-panel")!;
+const panelSpotEl = document.getElementById("panel-spot")!;
 const panelDriveEl = document.getElementById("panel-drive")!;
 const panelOptEl = document.getElementById("panel-optimizer")!;
 const panelSchoolsEl = document.getElementById("panel-schools")!;
+const spotBudgetSlider = document.getElementById("spot-budget-slider") as HTMLInputElement;
+const spotBudgetValEl = document.getElementById("spot-budget-val")!;
+const spotCommuteGroupEl = document.getElementById("spot-commute-group")!;
+const spotSchModeGroupEl = document.getElementById("spot-schmode-group")!;
+const spotTierGroupEl = document.getElementById("spot-tier-group")!;
+const spotAvoidGroupEl = document.getElementById("spot-avoid-group")!;
+const spotTogglePrev = document.getElementById("spot-toggle-prev") as HTMLInputElement;
+const spotToggleIncome = document.getElementById("spot-toggle-income") as HTMLInputElement;
+const spotToggleHouses = document.getElementById("spot-toggle-houses") as HTMLInputElement;
+const spotToggleAvoid = document.getElementById("spot-toggle-avoid") as HTMLInputElement;
+const spotSummaryEl = document.getElementById("spot-summary")!;
+const spotHousesTitleEl = document.getElementById("spot-houses-title")!;
+const spotHousesBadgeEl = document.getElementById("spot-houses-badge")!;
+const spotHousesListEl = document.getElementById("spot-houses-list")!;
+const spotWorkButtonsEl = document.getElementById("spot-work-buttons")!;
 const schoolModeGroupEl = document.getElementById("school-mode-group")!;
 const schoolTimeGroupEl = document.getElementById("school-time-group")!;
 const schoolTypeGroupEl = document.getElementById("school-type-group")!;
@@ -210,8 +245,7 @@ map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-ri
 const markerEl = document.createElement("div");
 markerEl.className = "origin-marker";
 const originMarker = new maplibregl.Marker({ element: markerEl, draggable: true })
-  .setLngLat([PRESETS[0].lon, PRESETS[0].lat])
-  .addTo(map);
+  .setLngLat([PRESETS[0].lon, PRESETS[0].lat]);
 
 // Mode 2 draggable candidate facility pin (added to map when active)
 const candEl = document.createElement("div");
@@ -227,16 +261,31 @@ const homeMarker = new maplibregl.Marker({ element: homeEl, draggable: true });
 let homeMarkerAttached = false;
 let activeSchoolPopup: maplibregl.Popup | null = null;
 
+// Spot Finder draggable Work/Office pin
+const workEl = document.createElement("div");
+workEl.className = "work-marker";
+const workMarker = new maplibregl.Marker({ element: workEl, draggable: true })
+  .setLngLat([WORK_PRESETS[0].lon, WORK_PRESETS[0].lat])
+  .addTo(map);
+let workMarkerAttached = true;
+
+// Offscreen canvas for rendering smooth Green-Amber-Red Spot Finder raster
+const spotCanvas = document.createElement("canvas");
+const TRANSPARENT_1PX =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+
 // State & Web Worker coordination
 const worker = new Worker(new URL("./worker/reach.worker.ts", import.meta.url), {
   type: "module",
 });
 
-let appMode: AppMode = "drive";
+let appMode: AppMode = "spot";
 let workerReady = false;
 let m2Ready = false;
 let schoolsReady = false;
+let livabilityReady = false;
 let schoolsCount = 0;
+let housesCount = 0;
 let mapLoaded = false;
 let requestSeq = 0;
 let inFlight = false;
@@ -256,6 +305,28 @@ let schoolRankBy: SchoolRankMetric = "gpa";
 let schoolTierFilter: SchoolTierFilter = "top10";
 let currentSchoolHome = { lat: SCHOOL_AREAS[0].lat, lon: SCHOOL_AREAS[0].lon };
 let schoolHomeInFlight = false;
+
+// Spot Finder state
+let currentWork = { lat: WORK_PRESETS[0].lat, lon: WORK_PRESETS[0].lon };
+let spotMaxCommuteMin = 45;
+let spotMaxBudgetDkk = 6_000_000;
+let spotSchoolMode: SchoolTravelMode = "bike";
+let spotSchoolTier: SchoolTierFilter = "top25";
+let spotMinAvoidKm = 2.5;
+let spotIncludePrev = true;
+let spotShowIncome = false;
+let spotShowHouses = true;
+let spotShowAvoid = true;
+let spotInFlight = false;
+let queuedWork: { lat: number; lon: number } | null = null;
+let lastSpotQueryStartMs = 0;
+let cachedAvoidDataset: AvoidAreasDataset | null = null;
+let cachedIncomeDataset: IncomeDataset | null = null;
+let pendingSpotRaster: {
+  url: string;
+  coords: [[number, number], [number, number], [number, number], [number, number]];
+} | null = null;
+
 let lastQueryStartMs = 0;
 let lastSchoolQueryStartMs = 0;
 let lastProbeSentMs = 0;
@@ -288,6 +359,7 @@ function ensureMapLayers(): void {
       id: "isochrone-fill",
       type: "fill",
       source: "isochrones",
+      layout: { visibility: "none" },
       paint: {
         "fill-color": [
           "match",
@@ -316,6 +388,7 @@ function ensureMapLayers(): void {
       id: "isochrone-outline",
       type: "line",
       source: "isochrones",
+      layout: { visibility: "none" },
       paint: {
         "line-color": [
           "match",
@@ -549,6 +622,262 @@ function ensureMapLayers(): void {
       u: 0,
     });
   });
+
+  // 8. Spot Finder: 98-Municipality Official 2025 Median Salary Choropleth (Danmarks Statistik)
+  map.addSource("spot-income", { type: "geojson", data: EMPTY_FC });
+  map.addLayer(
+    {
+      id: "spot-income-fill",
+      type: "fill",
+      source: "spot-income",
+      layout: { visibility: "none" },
+      paint: {
+        "fill-color": [
+          "interpolate",
+          ["linear"],
+          ["get", "medDisp"],
+          255000, "#e2e8f0",
+          300000, "#93c5fd",
+          350000, "#3b82f6",
+          410000, "#6366f1",
+          480000, "#7c3aed",
+        ],
+        "fill-opacity": 0.42,
+      },
+    },
+    firstSymbolId,
+  );
+  map.addLayer(
+    {
+      id: "spot-income-outline",
+      type: "line",
+      source: "spot-income",
+      layout: { visibility: "none" },
+      paint: {
+        "line-color": "#475569",
+        "line-width": 0.9,
+        "line-opacity": 0.55,
+      },
+    },
+    firstSymbolId,
+  );
+
+  // 9. Spot Finder: Continuous Green <-> Amber <-> Red Raster Spread from Work Pin
+  map.addSource("spot-spread", {
+    type: "image",
+    url: TRANSPARENT_1PX,
+    coordinates: [
+      [11.5, 56.2],
+      [13.0, 56.2],
+      [13.0, 55.2],
+      [11.5, 55.2],
+    ],
+  });
+  map.addLayer(
+    {
+      id: "spot-spread-raster",
+      type: "raster",
+      source: "spot-spread",
+      layout: { visibility: "visible" },
+      paint: {
+        "raster-opacity": 0.88,
+        "raster-resampling": "linear",
+        "raster-fade-duration": 0,
+      },
+    },
+    firstSymbolId,
+  );
+
+  // 10. Spot Finder: Subtle Work Commute Reference Rings
+  map.addSource("spot-rings", { type: "geojson", data: EMPTY_FC });
+  map.addLayer(
+    {
+      id: "spot-rings-outline",
+      type: "line",
+      source: "spot-rings",
+      layout: { visibility: "visible" },
+      paint: {
+        "line-color": "#0f172a",
+        "line-width": 1.3,
+        "line-opacity": 0.48,
+        "line-dasharray": [3, 2],
+      },
+    },
+    firstSymbolId,
+  );
+
+  // 11. Spot Finder: Official Dec 2025 Avoid Zones (Parallelsamfund / Udsatte / Forebyggelse)
+  map.addSource("spot-avoid-rings", { type: "geojson", data: EMPTY_FC });
+  map.addLayer(
+    {
+      id: "spot-avoid-fill",
+      type: "fill",
+      source: "spot-avoid-rings",
+      layout: { visibility: "visible" },
+      paint: {
+        "fill-color": [
+          "match",
+          ["get", "cat"],
+          "parallelsamfund", "#dc2626",
+          "udsat", "#ef4444",
+          "#f97316",
+        ],
+        "fill-opacity": 0.14,
+      },
+    },
+    firstSymbolId,
+  );
+  map.addLayer(
+    {
+      id: "spot-avoid-outline",
+      type: "line",
+      source: "spot-avoid-rings",
+      layout: { visibility: "visible" },
+      paint: {
+        "line-color": [
+          "match",
+          ["get", "cat"],
+          "parallelsamfund", "#dc2626",
+          "udsat", "#ef4444",
+          "#ea580c",
+        ],
+        "line-width": 1.6,
+        "line-dasharray": [2, 2],
+        "line-opacity": 0.82,
+      },
+    },
+    firstSymbolId,
+  );
+
+  map.addSource("spot-avoid-pts", { type: "geojson", data: EMPTY_FC });
+  map.addLayer({
+    id: "spot-avoid-dots",
+    type: "circle",
+    source: "spot-avoid-pts",
+    layout: { visibility: "visible" },
+    paint: {
+      "circle-radius": ["interpolate", ["linear"], ["zoom"], 6, 3, 10, 5.5, 13, 7],
+      "circle-color": [
+        "match",
+        ["get", "cat"],
+        "parallelsamfund", "#b91c1c",
+        "udsat", "#dc2626",
+        "#ea580c",
+      ],
+      "circle-stroke-color": "#ffffff",
+      "circle-stroke-width": 1.5,
+    },
+  });
+
+  // 12. Spot Finder: Active Affordable House Offer Pins (Boligsiden)
+  map.addSource("spot-houses", { type: "geojson", data: EMPTY_FC });
+  map.addLayer({
+    id: "spot-houses-dots",
+    type: "circle",
+    source: "spot-houses",
+    layout: { visibility: "visible" },
+    paint: {
+      "circle-radius": ["interpolate", ["linear"], ["zoom"], 7, 3.8, 10, 6.2, 13, 8.2],
+      "circle-color": [
+        "step",
+        ["get", "score"],
+        "#f59e0b",
+        60, "#84cc16",
+        74, "#10b981",
+      ],
+      "circle-stroke-color": "#ffffff",
+      "circle-stroke-width": 1.8,
+      "circle-opacity": 0.96,
+    },
+  });
+
+  map.on("mouseenter", "spot-houses-dots", () => {
+    if (appMode === "spot") map.getCanvas().style.cursor = "pointer";
+  });
+  map.on("mouseleave", "spot-houses-dots", () => {
+    map.getCanvas().style.cursor = "";
+  });
+  map.on("click", "spot-houses-dots", (e) => {
+    if (appMode !== "spot") return;
+    const feat = e.features?.[0];
+    if (!feat || feat.geometry.type !== "Point") return;
+    e.originalEvent.stopPropagation();
+    const p = feat.properties as Record<string, unknown>;
+    const [lon, lat] = feat.geometry.coordinates;
+    showHousePopup({
+      house: {
+        id: String(p.id ?? ""),
+        p: Number(p.p ?? 0),
+        pm: Number(p.pm ?? 0),
+        m2: Number(p.m2 ?? 0),
+        lot: Number(p.lot ?? 0),
+        r: Number(p.r ?? 0),
+        y: Number(p.y ?? 0),
+        e: String(p.e ?? ""),
+        t: Number(p.t) === 1 ? 1 : 0,
+        a: String(p.a ?? ""),
+        k: String(p.k ?? ""),
+        kc: "",
+        lat,
+        lon,
+        u: 0,
+      },
+      score: Number(p.score ?? 0),
+      commuteMin: Number(p.commuteMin ?? 0),
+      bestSchoolName: String(p.schName ?? "") || null,
+      bestSchoolGpa: Number(p.schGpa ?? 0) || null,
+      bestSchoolRank: null,
+      bestSchoolType: null,
+      schoolTravelMin: Number(p.schMin ?? -1) >= 0 ? Number(p.schMin) : null,
+      nearestAvoidKm: Number(p.avKm ?? 99),
+      nearestAvoidName: String(p.avName ?? ""),
+      muniMedDisp: Number(p.medDisp ?? 0) || null,
+      muniAvgWage: Number(p.avgWage ?? 0) || null,
+    });
+  });
+
+  map.on("mouseenter", "spot-avoid-dots", () => {
+    if (appMode === "spot") map.getCanvas().style.cursor = "pointer";
+  });
+  map.on("mouseleave", "spot-avoid-dots", () => {
+    map.getCanvas().style.cursor = "";
+  });
+  map.on("click", "spot-avoid-dots", (e) => {
+    if (appMode !== "spot") return;
+    const feat = e.features?.[0];
+    if (!feat || feat.geometry.type !== "Point") return;
+    e.originalEvent.stopPropagation();
+    const p = feat.properties as Record<string, unknown>;
+    const [lon, lat] = feat.geometry.coordinates;
+    const catLbl =
+      p.cat === "parallelsamfund"
+        ? "Official Parallelsamfund (Dec 2025)"
+        : p.cat === "udsat"
+          ? "Official Udsat boligområde (Dec 2025)"
+          : "Official Forebyggelsesområde (Dec 2025)";
+    if (activeSchoolPopup) activeSchoolPopup.remove();
+    activeSchoolPopup = new maplibregl.Popup({ className: "school-popup", offset: 10 })
+      .setLngLat([lon, lat])
+      .setHTML(
+        `<div class="sp-title">${escapeHtml(String(p.n ?? ""))}</div>
+         <div class="sp-sub">${escapeHtml(String(p.k ?? ""))} · ${catLbl}</div>
+         <div class="sp-ranks">Avoidance radius: ${spotMinAvoidKm.toFixed(1)} km</div>`,
+      )
+      .addTo(map);
+  });
+
+  map.on("mousemove", "spot-income-fill", (e) => {
+    if (appMode !== "spot" || !spotShowIncome) return;
+    const p = e.features?.[0]?.properties as Record<string, unknown> | undefined;
+    if (!p) return;
+    probePill.hidden = false;
+    const medK = Math.round(Number(p.medDisp ?? 0) / 1000);
+    const wageK = Math.round(Number(p.avgWage ?? 0) / 1000);
+    probeText.textContent = `${p.name}: Median disp. ${medK}k DKK/yr (#${p.rankMed}) · Avg salary ${wageK}k`;
+  });
+  map.on("mouseleave", "spot-income-fill", () => {
+    if (appMode === "spot") probePill.hidden = true;
+  });
 }
 
 function setSourceData(id: string, data: GeoJSON.FeatureCollection): void {
@@ -569,6 +898,7 @@ function clearOptMarkers(): void {
 }
 
 function syncMapModeVisibility(): void {
+  const isSpot = appMode === "spot";
   const isDrive = appMode === "drive";
   const isOpt = appMode === "optimizer";
   const isSchools = appMode === "schools";
@@ -586,12 +916,42 @@ function syncMapModeVisibility(): void {
   setLayerVisibility("schools-home-outline", isSchools);
   setLayerVisibility("schools-dots", isSchools);
 
-  if (activeSchoolPopup && !isSchools) {
+  setLayerVisibility("spot-spread-raster", isSpot);
+  setLayerVisibility("spot-rings-outline", isSpot);
+  setLayerVisibility("spot-income-fill", isSpot && spotShowIncome);
+  setLayerVisibility("spot-income-outline", isSpot && spotShowIncome);
+  setLayerVisibility("spot-avoid-fill", isSpot && spotShowAvoid);
+  setLayerVisibility("spot-avoid-outline", isSpot && spotShowAvoid);
+  setLayerVisibility("spot-avoid-dots", isSpot && spotShowAvoid);
+  setLayerVisibility("spot-houses-dots", isSpot && spotShowHouses);
+
+  if (activeSchoolPopup && !isSchools && !isSpot) {
     activeSchoolPopup.remove();
     activeSchoolPopup = null;
   }
 
-  if (isDrive) {
+  if (isSpot) {
+    originMarker.remove();
+    if (candidateMarkerAttached) {
+      candidateMarker.remove();
+      candidateMarkerAttached = false;
+    }
+    if (homeMarkerAttached) {
+      homeMarker.remove();
+      homeMarkerAttached = false;
+    }
+    clearOptMarkers();
+    if (!workMarkerAttached) {
+      workMarker.setLngLat([currentWork.lon, currentWork.lat]).addTo(map);
+      workMarkerAttached = true;
+    }
+    mobileLegendEl.innerHTML =
+      '<span><i class="swatch" style="background:#ef4444"></i>Avoid</span><span><i class="swatch" style="background:#10b981"></i>Ideal</span>';
+  } else if (isDrive) {
+    if (workMarkerAttached) {
+      workMarker.remove();
+      workMarkerAttached = false;
+    }
     originMarker.addTo(map);
     if (candidateMarkerAttached) {
       candidateMarker.remove();
@@ -605,6 +965,10 @@ function syncMapModeVisibility(): void {
     mobileLegendEl.innerHTML =
       '<span><i class="swatch s15"></i>15</span><span><i class="swatch s30"></i>30</span><span><i class="swatch s45"></i>45</span><span><i class="swatch s60"></i>60m</span>';
   } else if (isOpt) {
+    if (workMarkerAttached) {
+      workMarker.remove();
+      workMarkerAttached = false;
+    }
     originMarker.remove();
     if (homeMarkerAttached) {
       homeMarker.remove();
@@ -627,6 +991,10 @@ function syncMapModeVisibility(): void {
     }
     mobileLegendEl.innerHTML = `<span><i class="swatch" style="background:${cfg.color}"></i>Existing</span><span><i class="swatch s15"></i>Gain</span>`;
   } else {
+    if (workMarkerAttached) {
+      workMarker.remove();
+      workMarkerAttached = false;
+    }
     originMarker.remove();
     if (candidateMarkerAttached) {
       candidateMarker.remove();
@@ -935,6 +1303,192 @@ function renderReachableSchools(
   }
 }
 
+// ---------------- Spot Finder (Livability Spread) Functions ----------------
+function fmtDkk(dkk: number): string {
+  if (dkk >= 1_000_000) return `${(dkk / 1_000_000).toFixed(2).replace(/\.00$/, "")}M`;
+  return `${Math.round(dkk / 1000)}k`;
+}
+
+function makeCircleRing(lat: number, lon: number, radiusKm: number, steps = 36): number[][] {
+  const cosLat = Math.cos((lat * Math.PI) / 180);
+  const dLat = radiusKm / 111.32;
+  const dLon = radiusKm / (111.32 * cosLat);
+  const pts: number[][] = [];
+  for (let i = 0; i <= steps; i++) {
+    const a = (i / steps) * Math.PI * 2;
+    pts.push([lon + Math.cos(a) * dLon, lat + Math.sin(a) * dLat]);
+  }
+  return pts;
+}
+
+function refreshAvoidLayers(): void {
+  if (!cachedAvoidDataset || !mapLoaded) return;
+  const filtered = spotIncludePrev
+    ? cachedAvoidDataset.areas
+    : cachedAvoidDataset.areas.filter((a) => a.cat === "parallelsamfund" || a.cat === "udsat");
+
+  const ringFc: GeoJSON.FeatureCollection = {
+    type: "FeatureCollection",
+    features: filtered.map((a) => ({
+      type: "Feature",
+      properties: { n: a.n, k: a.k, cat: a.cat },
+      geometry: {
+        type: "Polygon",
+        coordinates: [makeCircleRing(a.lat, a.lon, spotMinAvoidKm)],
+      },
+    })),
+  };
+  const ptFc: GeoJSON.FeatureCollection = {
+    type: "FeatureCollection",
+    features: filtered.map((a) => ({
+      type: "Feature",
+      properties: { n: a.n, k: a.k, cat: a.cat },
+      geometry: { type: "Point", coordinates: [a.lon, a.lat] },
+    })),
+  };
+  setSourceData("spot-avoid-rings", ringFc);
+  setSourceData("spot-avoid-pts", ptFc);
+}
+
+function showHousePopup(item: ScoredHouse): void {
+  if (activeSchoolPopup) activeSchoolPopup.remove();
+  const h = item.house;
+  const kind = h.t === 0 ? "Villa" : "Terraced house";
+  const schModeLbl = spotSchoolMode === "walk" ? "walk" : "bike";
+  const schStr = item.bestSchoolName
+    ? `${escapeHtml(item.bestSchoolName)} (GPA ${item.bestSchoolGpa?.toFixed(1)}, ${item.schoolTravelMin?.toFixed(1)}m ${schModeLbl})`
+    : item.schoolTravelMin !== null
+      ? `Top school in ${item.schoolTravelMin.toFixed(1)}m ${schModeLbl}`
+      : `No top school within 10m ${schModeLbl}`;
+  const incStr = item.muniMedDisp
+    ? `Area median disp. ${Math.round(item.muniMedDisp / 1000)}k DKK/yr${item.muniAvgWage ? ` · avg salary ${Math.round(item.muniAvgWage / 1000)}k` : ""}`
+    : "";
+  const boligUrl = `https://www.boligsiden.dk/adresse/${encodeURIComponent(h.id)}`;
+  const html = `
+    <div class="sp-title">${fmtDkk(h.p)} DKK · ${kind}</div>
+    <div class="sp-sub">${escapeHtml(h.a)}${h.k ? ` (${escapeHtml(h.k)})` : ""}<br>${h.m2} m² · ${h.r} rooms${h.lot ? ` · ${h.lot} m² lot` : ""}${h.y ? ` · ${h.y}` : ""}${h.e ? ` · Energy ${escapeHtml(h.e)}` : ""}</div>
+    <div class="sp-grid">
+      <div class="sp-stat"><span class="sp-stat-lbl">Spot Score</span><span class="sp-stat-val pos">${item.score}/100</span></div>
+      <div class="sp-stat"><span class="sp-stat-lbl">To Work</span><span class="sp-stat-val">${item.commuteMin.toFixed(0)} min</span></div>
+      <div class="sp-stat"><span class="sp-stat-lbl">List Dist</span><span class="sp-stat-val">${item.nearestAvoidKm.toFixed(1)} km</span></div>
+    </div>
+    <div class="sp-ranks"><strong>School:</strong> ${schStr}${incStr ? `<br>${incStr}` : ""}</div>
+    <a class="sp-link" href="${boligUrl}" target="_blank" rel="noopener noreferrer">Open on Boligsiden.dk ↗</a>
+  `;
+  activeSchoolPopup = new maplibregl.Popup({
+    className: "school-popup",
+    offset: 12,
+    closeOnClick: true,
+  })
+    .setLngLat([h.lon, h.lat])
+    .setHTML(html)
+    .addTo(map);
+}
+
+function requestSpotSpread(lat: number, lon: number, moveMarker = true): void {
+  currentWork = { lat, lon };
+  if (moveMarker) {
+    workMarker.setLngLat([lon, lat]);
+    if (!workMarkerAttached && appMode === "spot") {
+      workMarker.addTo(map);
+      workMarkerAttached = true;
+    }
+  }
+  if (!workerReady || !livabilityReady) return;
+  if (spotInFlight) {
+    queuedWork = { lat, lon };
+    return;
+  }
+  spotInFlight = true;
+  queuedWork = null;
+  lastSpotQueryStartMs = performance.now();
+  postWorker({
+    type: "livability-spread",
+    requestId: ++requestSeq,
+    workLat: lat,
+    workLon: lon,
+    maxCommuteMin: spotMaxCommuteMin,
+    maxBudgetDkk: spotMaxBudgetDkk,
+    schoolMode: spotSchoolMode,
+    schoolMaxMin: 10,
+    schoolType: "all",
+    schoolTier: spotSchoolTier,
+    minAvoidKm: spotMinAvoidKm,
+    includePrevention: spotIncludePrev,
+    trafficProfileId: getEffectiveTrafficProfile(),
+  });
+}
+
+function applySpotRaster(
+  url: string,
+  coords: [[number, number], [number, number], [number, number], [number, number]],
+): void {
+  if (!mapLoaded) {
+    pendingSpotRaster = { url, coords };
+    return;
+  }
+  ensureMapLayers();
+  const src = map.getSource("spot-spread") as maplibregl.ImageSource | undefined;
+  src?.updateImage({ url, coordinates: coords });
+}
+
+function renderSpotHouses(
+  houses: ScoredHouse[],
+  matchingTotal: number,
+  dreamCount: number,
+  roundTripMs: number,
+): void {
+  spotHousesTitleEl.textContent = `Houses ≤ ${fmtDkk(spotMaxBudgetDkk)} DKK`;
+  spotHousesBadgeEl.textContent = `${dreamCount} ideal / ${matchingTotal.toLocaleString()} total · ${roundTripMs.toFixed(0)} ms`;
+  spotSummaryEl.textContent =
+    `${dreamCount.toLocaleString()} houses hit ALL criteria (≤${spotMaxCommuteMin}m drive · ≤${fmtDkk(spotMaxBudgetDkk)} · top school ≤10m ${spotSchoolMode} · >${spotMinAvoidKm}km clear)`;
+  if (appMode === "spot") {
+    mobileLatencyEl.textContent = `${dreamCount} ideal`;
+  }
+
+  spotHousesListEl.innerHTML = "";
+  if (houses.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "school-empty";
+    empty.textContent = `No houses under ${fmtDkk(spotMaxBudgetDkk)} DKK within ${spotMaxCommuteMin} min of this Work pin. Try raising budget or commute time.`;
+    spotHousesListEl.appendChild(empty);
+    return;
+  }
+
+  for (const item of houses.slice(0, 30)) {
+    const h = item.house;
+    const scoreCls = item.score >= 74 ? "high" : item.score >= 56 ? "mid" : "low";
+    const schPart = item.bestSchoolName
+      ? `${item.bestSchoolName} (${item.bestSchoolGpa?.toFixed(1)})`
+      : item.schoolTravelMin !== null
+        ? `Top school ${item.schoolTravelMin.toFixed(0)}m`
+        : "No top school ≤10m";
+
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = item.score >= 74 ? "school-item qualifying" : "school-item";
+    btn.innerHTML = `
+      <span class="house-score-pill ${scoreCls}">${item.score}</span>
+      <span class="school-info">
+        <span class="school-name-line">
+          <span class="school-name">${escapeHtml(h.a)}</span>
+        </span>
+        <span class="school-meta">${h.m2}m² · ${h.r}r · ${escapeHtml(schPart)}</span>
+      </span>
+      <span class="school-scores">
+        <span class="house-price">${fmtDkk(h.p)}</span>
+        <span class="house-commute">${item.commuteMin.toFixed(0)}m drive</span>
+      </span>
+    `;
+    btn.addEventListener("click", () => {
+      map.easeTo({ center: [h.lon, h.lat], zoom: Math.max(map.getZoom(), 12.6), duration: 420 });
+      showHousePopup(item);
+      if (isMobileViewport()) setMobileSheetExpanded(false);
+    });
+    spotHousesListEl.appendChild(btn);
+  }
+}
+
 // Pending data if map hasn't fired "load" yet
 let pendingDriveGeojson: GeoJSON.FeatureCollection | null = null;
 
@@ -952,18 +1506,25 @@ worker.onmessage = (event: MessageEvent<WorkerResponse>) => {
     workerReady = true;
     m2Ready = msg.m2Ready;
     schoolsReady = msg.schoolsReady;
+    livabilityReady = msg.livabilityReady;
     schoolsCount = msg.schoolsCount;
-    facilityCounts = msg.facilityCounts;
+    housesCount = msg.housesCount;
     spinner.hidden = true;
     statusRow.classList.add("ready");
-    statusText.textContent = `Graph ready · ${(msg.byteLength / (1024 * 1024)).toFixed(1)} MB · ${schoolsCount.toLocaleString()} official schools`;
+    statusText.textContent = `Ready · ${housesCount.toLocaleString()} live houses · ${schoolsCount.toLocaleString()} schools · 98 income areas`;
     metricGraph.textContent = `${(msg.nodeCount / 1000).toFixed(0)}k nodes`;
     metricsEl.hidden = false;
     renderLayerPills();
 
+    if (livabilityReady) {
+      postWorker({ type: "livability-static" });
+    }
+
     const initial = queuedOrigin ?? { lat: PRESETS[0].lat, lon: PRESETS[0].lon };
     queuedOrigin = null;
-    if (appMode === "drive") {
+    if (appMode === "spot") {
+      requestSpotSpread(currentWork.lat, currentWork.lon, true);
+    } else if (appMode === "drive") {
       requestIsochrone(initial.lat, initial.lon);
     } else if (appMode === "optimizer") {
       requestM2Baseline();
@@ -1106,6 +1667,56 @@ worker.onmessage = (event: MessageEvent<WorkerResponse>) => {
       queuedSchoolHome = null;
       requestSchoolHome(next.lat, next.lon, false);
     }
+    return;
+  }
+
+  if (msg.type === "livability-static") {
+    cachedIncomeDataset = msg.incomeGeojson;
+    cachedAvoidDataset = msg.avoidAreas;
+    if (cachedIncomeDataset) {
+      setSourceData("spot-income", cachedIncomeDataset as unknown as GeoJSON.FeatureCollection);
+    }
+    refreshAvoidLayers();
+    syncMapModeVisibility();
+    return;
+  }
+
+  if (msg.type === "livability-spread") {
+    spotInFlight = false;
+    const roundTripMs = performance.now() - lastSpotQueryStartMs;
+    if (msg.raster) {
+      const { width, height, rgba, bounds } = msg.raster;
+      spotCanvas.width = width;
+      spotCanvas.height = height;
+      const ctx = spotCanvas.getContext("2d");
+      if (ctx) {
+        const imgData = new ImageData(new Uint8ClampedArray(rgba), width, height);
+        ctx.putImageData(imgData, 0, 0);
+        const url = spotCanvas.toDataURL("image/png");
+        const [minLon, minLat, maxLon, maxLat] = bounds;
+        applySpotRaster(url, [
+          [minLon, maxLat],
+          [maxLon, maxLat],
+          [maxLon, minLat],
+          [minLon, minLat],
+        ]);
+      }
+    }
+    if (msg.commuteRings) {
+      setSourceData("spot-rings", msg.commuteRings as unknown as GeoJSON.FeatureCollection);
+    } else {
+      setSourceData("spot-rings", EMPTY_FC);
+    }
+    setSourceData("spot-houses", msg.housesGeojson);
+    renderSpotHouses(msg.topHouses, msg.matchingHouseCount, msg.dreamHouseCount, roundTripMs);
+    if (appMode === "spot") {
+      statusText.textContent = `Work spread (${spotMaxCommuteMin}m) · ${msg.dreamHouseCount} ideal houses · ${roundTripMs.toFixed(0)} ms`;
+    }
+    if (queuedWork && appMode === "spot") {
+      const next = queuedWork;
+      queuedWork = null;
+      requestSpotSpread(next.lat, next.lon, false);
+    }
   }
 };
 
@@ -1117,11 +1728,24 @@ map.on("load", () => {
     setSourceData("isochrones", pendingDriveGeojson);
     pendingDriveGeojson = null;
   }
+  if (pendingSpotRaster) {
+    applySpotRaster(pendingSpotRaster.url, pendingSpotRaster.coords);
+    pendingSpotRaster = null;
+  }
+  if (cachedIncomeDataset) {
+    setSourceData("spot-income", cachedIncomeDataset as unknown as GeoJSON.FeatureCollection);
+  }
+  refreshAvoidLayers();
   syncMapModeVisibility();
 });
 
 map.on("click", (e) => {
-  if (appMode === "drive") {
+  if (appMode === "spot") {
+    const hit = map.queryRenderedFeatures(e.point, { layers: ["spot-houses-dots", "spot-avoid-dots"] });
+    if (hit.length > 0) return;
+    spotWorkButtonsEl.querySelectorAll(".preset-btn").forEach((el) => el.classList.remove("active"));
+    requestSpotSpread(e.lngLat.lat, e.lngLat.lng, true);
+  } else if (appMode === "drive") {
     clearActivePreset();
     requestIsochrone(e.lngLat.lat, e.lngLat.lng, true);
   } else if (appMode === "optimizer") {
@@ -1133,6 +1757,19 @@ map.on("click", (e) => {
     if (hit.length > 0) return;
     requestSchoolHome(e.lngLat.lat, e.lngLat.lng, true);
   }
+});
+
+workMarker.on("drag", () => {
+  if (appMode !== "spot") return;
+  spotWorkButtonsEl.querySelectorAll(".preset-btn").forEach((el) => el.classList.remove("active"));
+  const ll = workMarker.getLngLat();
+  requestSpotSpread(ll.lat, ll.lng, false);
+});
+
+workMarker.on("dragend", () => {
+  if (appMode !== "spot") return;
+  const ll = workMarker.getLngLat();
+  requestSpotSpread(ll.lat, ll.lng, false);
 });
 
 let schoolMoveDebounce: number | null = null;
@@ -1198,10 +1835,13 @@ map.on("mouseout", () => {
 function setAppMode(mode: AppMode): void {
   if (appMode === mode) return;
   appMode = mode;
+  const isSpot = mode === "spot";
   const isDrive = mode === "drive";
   const isOpt = mode === "optimizer";
   const isSchools = mode === "schools";
 
+  tabSpotBtn.classList.toggle("active", isSpot);
+  tabSpotBtn.setAttribute("aria-selected", String(isSpot));
   tabDriveBtn.classList.toggle("active", isDrive);
   tabDriveBtn.setAttribute("aria-selected", String(isDrive));
   tabOptBtn.classList.toggle("active", isOpt);
@@ -1210,6 +1850,7 @@ function setAppMode(mode: AppMode): void {
   tabSchoolsBtn.setAttribute("aria-selected", String(isSchools));
 
   trafficPanelEl.hidden = isSchools;
+  panelSpotEl.hidden = !isSpot;
   panelDriveEl.hidden = !isDrive;
   panelOptEl.hidden = !isOpt;
   panelSchoolsEl.hidden = !isSchools;
@@ -1218,7 +1859,14 @@ function setAppMode(mode: AppMode): void {
   syncMapModeVisibility();
   syncTrafficUi();
 
-  if (isDrive) {
+  if (isSpot) {
+    map.easeTo({
+      center: [currentWork.lon, currentWork.lat],
+      zoom: isMobileViewport() ? 8.4 : 9.2,
+      duration: 500,
+    });
+    requestSpotSpread(currentWork.lat, currentWork.lon, true);
+  } else if (isDrive) {
     requestIsochrone(currentOrigin.lat, currentOrigin.lon, true);
   } else if (isOpt) {
     // Zoom out slightly to show all of Denmark when entering Optimizer mode
@@ -1237,9 +1885,90 @@ function setAppMode(mode: AppMode): void {
   }
 }
 
+tabSpotBtn.addEventListener("click", () => setAppMode("spot"));
 tabDriveBtn.addEventListener("click", () => setAppMode("drive"));
 tabOptBtn.addEventListener("click", () => setAppMode("optimizer"));
 tabSchoolsBtn.addEventListener("click", () => setAppMode("schools"));
+
+// Spot Finder controls
+function bindSpotSeg(
+  container: HTMLElement,
+  attr: string,
+  onSelect: (val: string) => void,
+): void {
+  container.addEventListener("click", (ev) => {
+    const btn = (ev.target as HTMLElement).closest<HTMLButtonElement>(".seg-btn");
+    if (!btn) return;
+    const val = btn.dataset[attr];
+    if (!val) return;
+    container.querySelectorAll(".seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
+    onSelect(val);
+    refreshAvoidLayers();
+    syncTrafficUi();
+    requestSpotSpread(currentWork.lat, currentWork.lon, false);
+  });
+}
+
+bindSpotSeg(spotCommuteGroupEl, "cmin", (v) => {
+  spotMaxCommuteMin = Number(v);
+});
+bindSpotSeg(spotSchModeGroupEl, "smode", (v) => {
+  spotSchoolMode = v as SchoolTravelMode;
+});
+bindSpotSeg(spotTierGroupEl, "stier", (v) => {
+  spotSchoolTier = v as SchoolTierFilter;
+});
+bindSpotSeg(spotAvoidGroupEl, "akm", (v) => {
+  spotMinAvoidKm = Number(v);
+});
+
+spotBudgetSlider.addEventListener("input", () => {
+  const m = Number(spotBudgetSlider.value);
+  spotMaxBudgetDkk = Math.round(m * 1_000_000);
+  spotBudgetValEl.textContent = `${m.toFixed(1)}M DKK`;
+  requestSpotSpread(currentWork.lat, currentWork.lon, false);
+});
+
+spotTogglePrev.addEventListener("change", () => {
+  spotIncludePrev = spotTogglePrev.checked;
+  refreshAvoidLayers();
+  requestSpotSpread(currentWork.lat, currentWork.lon, false);
+});
+
+spotToggleIncome.addEventListener("change", () => {
+  spotShowIncome = spotToggleIncome.checked;
+  if (!spotShowIncome) probePill.hidden = true;
+  syncMapModeVisibility();
+});
+
+spotToggleHouses.addEventListener("change", () => {
+  spotShowHouses = spotToggleHouses.checked;
+  syncMapModeVisibility();
+});
+
+spotToggleAvoid.addEventListener("change", () => {
+  spotShowAvoid = spotToggleAvoid.checked;
+  syncMapModeVisibility();
+});
+
+WORK_PRESETS.forEach((wp, idx) => {
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = idx === 0 ? "preset-btn active" : "preset-btn";
+  btn.textContent = wp.name;
+  btn.addEventListener("click", () => {
+    spotWorkButtonsEl.querySelectorAll(".preset-btn").forEach((el) => el.classList.remove("active"));
+    btn.classList.add("active");
+    map.easeTo({
+      center: [wp.lon, wp.lat],
+      zoom: isMobileViewport() ? wp.zoom - 0.6 : wp.zoom,
+      duration: 500,
+    });
+    requestSpotSpread(wp.lat, wp.lon, true);
+    if (isMobileViewport()) setMobileSheetExpanded(false);
+  });
+  spotWorkButtonsEl.appendChild(btn);
+});
 
 // Schools segmented controls
 function bindSegmented(
@@ -1371,13 +2100,15 @@ function syncTrafficUi(): void {
     ? `${meta.label} (${meta.window}) · ${meta.description}`
     : "Traffic off · Uncongested free-flow estimate";
   sheetSummaryEl.textContent =
-    appMode === "schools"
-      ? `Schools · ≤${schoolMaxMin}m ${schoolTravelMode === "walk" ? "Walk" : "Bike"} · ${schoolRankBy.toUpperCase()}`
-      : appMode === "optimizer"
-        ? `${FACILITY_LAYERS[selectedLayer].label} · ${trafficEnabled ? meta.shortLabel : "Free-Flow"}`
-        : trafficEnabled
-          ? `${meta.label} (${meta.window})`
-          : "Free-Flow · Traffic Off";
+    appMode === "spot"
+      ? `Spot Finder · ≤${spotMaxCommuteMin}m work · ≤${fmtDkk(spotMaxBudgetDkk)} DKK`
+      : appMode === "schools"
+        ? `Schools · ≤${schoolMaxMin}m ${schoolTravelMode === "walk" ? "Walk" : "Bike"} · ${schoolRankBy.toUpperCase()}`
+        : appMode === "optimizer"
+          ? `${FACILITY_LAYERS[selectedLayer].label} · ${trafficEnabled ? meta.shortLabel : "Free-Flow"}`
+          : trafficEnabled
+            ? `${meta.label} (${meta.window})`
+            : "Free-Flow · Traffic Off";
 
   timePillsEl.querySelectorAll<HTMLButtonElement>(".time-pill").forEach((btn) => {
     const id = btn.dataset.profileId as TrafficProfileId;
@@ -1387,9 +2118,11 @@ function syncTrafficUi(): void {
 }
 
 function triggerCurrentModeUpdate(): void {
-  if (appMode === "drive") {
+  if (appMode === "spot") {
+    requestSpotSpread(currentWork.lat, currentWork.lon, false);
+  } else if (appMode === "drive") {
     requestIsochrone(currentOrigin.lat, currentOrigin.lon, false);
-  } else {
+  } else if (appMode === "optimizer") {
     renderRankedSites(rankedSites.length ? [] : []);
     requestM2Baseline();
   }
@@ -1420,11 +2153,14 @@ trafficToggle.addEventListener("change", () => {
 
 syncTrafficUi();
 
-// Kick off graph + Milestone 2 + official 2026 schools data load in Web Worker immediately
+// Kick off graph + M2 + official 2026 schools + income + avoid lists + live house offers in Web Worker
 postWorker({
   type: "init",
   graphUrl: GRAPH_URL,
   popUrl: POP_URL,
   facilitiesUrl: FACILITIES_URL,
   schoolsUrl: SCHOOLS_URL,
+  incomeUrl: INCOME_URL,
+  avoidUrl: AVOID_URL,
+  housesUrl: HOUSES_URL,
 });

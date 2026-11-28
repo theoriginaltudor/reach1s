@@ -12,7 +12,7 @@ function serveDataDirPlugin(): Plugin {
         const cleanUrl = (req.url ?? "/").split("?")[0];
         const filePath = path.join(dataDir, path.basename(cleanUrl));
         const isBin = filePath.endsWith(".bin");
-        const isJson = filePath.endsWith(".json");
+        const isJson = filePath.endsWith(".json") || filePath.endsWith(".geojson");
         if ((!isBin && !isJson) || !fs.existsSync(filePath)) {
           return next();
         }

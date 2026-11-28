@@ -52,16 +52,19 @@
         <p class="subtitle">Client-side Denmark reachability &amp; access optimizer</p>
       </div>
 
-      <!-- Mode Switcher: Drive Zone (M1) vs Access Optimizer (M2) vs Schools -->
+      <!-- Mode Switcher: Spot Finder | Drive | Optimizer | Schools -->
       <div class="mode-tabs" role="tablist">
-        <button type="button" class="mode-tab active" id="tab-drive" role="tab" aria-selected="true">
-          Drive Zone
-        </button>
-        <button type="button" class="mode-tab" id="tab-optimizer" role="tab" aria-selected="false">
-          Optimizer
+        <button type="button" class="mode-tab active" id="tab-spot" role="tab" aria-selected="true">
+          Spot Finder
         </button>
         <button type="button" class="mode-tab" id="tab-schools" role="tab" aria-selected="false">
           Schools
+        </button>
+        <button type="button" class="mode-tab" id="tab-drive" role="tab" aria-selected="false">
+          Drive
+        </button>
+        <button type="button" class="mode-tab" id="tab-optimizer" role="tab" aria-selected="false">
+          Optimizer
         </button>
       </div>
 
@@ -85,7 +88,7 @@
       </div>
 
       <!-- ================= MILESTONE 1: DRIVE ZONE PANEL ================= -->
-      <div class="hud-collapsible" id="panel-drive">
+      <div class="hud-collapsible" id="panel-drive" hidden>
         <div class="metrics" id="metrics" hidden>
           <div class="metric-primary">
             <span class="metric-label">1-Hour Drive Isochrone</span>
@@ -229,6 +232,91 @@
 
         <p class="hint" id="school-source-hint">
           Drag the cyan Home pin or tap the map. Gold zones = ≤10 min to a top school. Source: Børne- og Undervisningsministeriet / STIL &amp; CEPOS (2026).
+        </p>
+      </div>
+
+      <!-- ================= PERFECT SPOT FINDER (WORK SPREAD + HOUSES + SCHOOLS + INCOME + AVOID) ================= -->
+      <div class="hud-collapsible" id="panel-spot">
+        <div class="spot-legend-bar">
+          <span>Red · Avoid / Over Budget</span>
+          <span class="spot-grad-bar"></span>
+          <span>Green · Ideal Spot</span>
+        </div>
+
+        <div class="school-controls">
+          <div class="spot-slider-row">
+            <div class="spot-slider-head">
+              <span class="section-label">Max House Price</span>
+              <span class="spot-slider-val" id="spot-budget-val">6.0M DKK</span>
+            </div>
+            <input type="range" id="spot-budget-slider" min="2" max="15" step="0.5" value="6" />
+          </div>
+
+          <div class="school-row">
+            <div class="seg-group" id="spot-commute-group">
+              <button type="button" class="seg-btn" data-cmin="20">20m</button>
+              <button type="button" class="seg-btn" data-cmin="30">30m</button>
+              <button type="button" class="seg-btn active" data-cmin="45">45m</button>
+              <button type="button" class="seg-btn" data-cmin="60">60m</button>
+            </div>
+            <div class="seg-group" id="spot-schmode-group">
+              <button type="button" class="seg-btn" data-smode="walk">Walk 10m</button>
+              <button type="button" class="seg-btn active" data-smode="bike">Bike 10m</button>
+            </div>
+          </div>
+
+          <div class="school-row">
+            <div class="seg-group" id="spot-tier-group">
+              <button type="button" class="seg-btn" data-stier="top10">Top 10%</button>
+              <button type="button" class="seg-btn active" data-stier="top25">Top 25%</button>
+              <button type="button" class="seg-btn" data-stier="gpa85">≥8.5</button>
+            </div>
+            <div class="seg-group" id="spot-avoid-group">
+              <button type="button" class="seg-btn" data-akm="1.5">&gt;1.5km</button>
+              <button type="button" class="seg-btn active" data-akm="2.5">&gt;2.5km</button>
+              <button type="button" class="seg-btn" data-akm="4">&gt;4km</button>
+            </div>
+          </div>
+
+          <div class="spot-toggles">
+            <label class="mini-check">
+              <input type="checkbox" id="spot-toggle-prev" checked />
+              <span>+ Prevention list</span>
+            </label>
+            <label class="mini-check">
+              <input type="checkbox" id="spot-toggle-income" />
+              <span>Median salary map</span>
+            </label>
+            <label class="mini-check">
+              <input type="checkbox" id="spot-toggle-houses" checked />
+              <span>House offers</span>
+            </label>
+            <label class="mini-check">
+              <input type="checkbox" id="spot-toggle-avoid" checked />
+              <span>Avoid rings</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="spot-summary-bar" id="spot-summary">
+          Computing Green ↔ Red spread from Work Pin…
+        </div>
+
+        <div class="school-home-card" id="spot-houses-card">
+          <div class="school-home-head">
+            <span class="school-home-title" id="spot-houses-title">Best Matching Houses</span>
+            <span class="school-home-badge" id="spot-houses-badge">—</span>
+          </div>
+          <div class="school-list" id="spot-houses-list"></div>
+        </div>
+
+        <div class="presets">
+          <span class="section-label">Work / Office Location</span>
+          <div class="preset-buttons" id="spot-work-buttons"></div>
+        </div>
+
+        <p class="hint">
+          Drag the purple <strong>Work</strong> pin or tap the map. Spreads outward from work: Green = short commute + top school ≤10m + under budget + far from list areas. Data: Danmarks Statistik 2025, STIL/CEPOS 2026, Boligsiden live, Ministry Dec 2025 list.
         </p>
       </div>
     </aside>

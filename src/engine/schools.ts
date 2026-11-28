@@ -316,6 +316,39 @@ export class SchoolReachEngine {
   }
 
   /**
+   * Compute a dense Float32Array of minimum walk/bike time (in seconds) from any qualifying top school
+   * to every node in the road graph (1e9 if > maxTimeSec). Used by LivabilityEngine.
+   */
+  computeNodeSchoolTimeField(
+    schools: readonly SchoolRecord[],
+    filter: SchoolFilterOptions,
+    travelMode: SchoolTravelMode,
+    maxTimeSec: number,
+  ): Float32Array {
+    this.ensureBuilt();
+    const { qualifying } = filterSchools(schools, filter);
+    const { edgeCost, blockedEdges } = this.getModeParams(travelMode);
+    const sources: SourceSeed[] = qualifying.map((s) => ({ node: s.u }));
+    const reach = this.zoneSolver!.solve(sources, {
+      maxTimeSec,
+      edgeCost,
+      blockedEdges,
+    });
+    // Invalidate cachedZone since we reused zoneSolver
+    this.cachedZone = null;
+
+    const out = new Float32Array(this.carGraph.nodeCount);
+    out.fill(1e9);
+    const invScale = 1 / reach.costUnitScale;
+    const { settledCount, settledNodes, dist } = reach;
+    for (let i = 0; i < settledCount; i++) {
+      const u = settledNodes[i];
+      out[u] = dist[u] * invScale;
+    }
+    return out;
+  }
+
+  /**
    * Compute unified multi-source "Sweet Spot" zones around all qualifying top schools.
    * Caches the Dijkstra distance field so zooming/panning re-contours in ~4-10 ms without re-solving.
    */

@@ -62,3 +62,17 @@ export {
   type SchoolZonesResult,
   type HomeSchoolsResult,
 } from "./schools.ts";
+
+export {
+  LivabilityEngine,
+  type MunicipalityIncomeProps,
+  type IncomeDataset,
+  type AvoidCategory,
+  type AvoidArea,
+  type AvoidAreasDataset,
+  type HouseRecord,
+  type HousesDataset,
+  type LivabilityQuery,
+  type ScoredHouse,
+  type LivabilityResult,
+} from "./livability.ts";

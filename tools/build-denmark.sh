@@ -43,3 +43,8 @@ if [[ -f "$ROOT_DIR/tools/build-schools.py" ]]; then
   echo "[build-denmark] Building official 2026 ranked Denmark schools dataset..."
   python3 "$ROOT_DIR/tools/build-schools.py"
 fi
+
+if [[ -f "$ROOT_DIR/tools/build-livability.py" ]]; then
+  echo "[build-denmark] Building income, official list & live house offers datasets..."
+  python3 "$ROOT_DIR/tools/build-livability.py"
+fi

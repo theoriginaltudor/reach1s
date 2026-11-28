@@ -9,9 +9,11 @@
     "preview": "vite preview",
     "data:denmark": "bash tools/build-denmark.sh",
     "data:schools": "python3 tools/build-schools.py",
+    "data:livability": "python3 tools/build-livability.py",
     "bench": "tsx scripts/benchmark.ts",
     "bench:m2": "tsx scripts/benchmark-m2.ts",
     "bench:schools": "tsx scripts/benchmark-schools.ts",
+    "bench:spot": "tsx scripts/benchmark-livability.ts",
     "verify:accuracy": "tsx scripts/verify-accuracy.ts"
   },
   "dependencies": {

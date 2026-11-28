@@ -1,0 +1,426 @@
+#!/usr/bin/env python3
+"""
+build-livability.py - Build 100% official & live Danish livability datasets for reach1s:
+  1) data/denmark-income.geojson   - Official 2025 Danmarks Statistik (IFOR22 median disposable income
+                                     + INDKP101 average gross wage & pre-tax income) for all 98 municipalities
+  2) data/denmark-avoid-areas.json - Official Dec 1, 2025 Social- og Boligministeriet list of
+                                     Parallelsamfund (5), Udsatte boligområder (2), and key Forebyggelsesområder
+  3) data/denmark-houses.json      - Live active houses for sale (villas & terraced houses) across Denmark
+                                     from Boligsiden API, pre-snapped to RCH1 road-graph node IDs
+"""
+
+import concurrent.futures
+import json
+import math
+import struct
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+DATA_DIR = ROOT / "data"
+GRAPH_PATH = DATA_DIR / "denmark-car.bin"
+INCOME_OUT = DATA_DIR / "denmark-income.geojson"
+AVOID_OUT = DATA_DIR / "denmark-avoid-areas.json"
+HOUSES_OUT = DATA_DIR / "denmark-houses.json"
+
+MUNI_GEOJSON_URL = "https://raw.githubusercontent.com/magnuslarsen/geoJSON-Danish-municipalities/master/municipalities/municipalities.geojson"
+STATBANK_URL = "https://api.statbank.dk/v1/data"
+BOLIGSIDEN_URL = "https://api.boligsiden.dk/search/cases"
+
+
+class RchSnapper:
+    def __init__(self, path: Path):
+        data = path.read_bytes()
+        magic, ver, flags, n, m, scale = struct.unpack_from("<6I", data, 0)
+        assert magic == 0x31484352, "Bad RCH1 magic"
+        self.min_lon, self.min_lat, self.max_lon, self.max_lat = struct.unpack_from("<4f", data, 24)
+        self.cols, self.rows = struct.unpack_from("<2I", data, 40)
+        self.n = n
+
+        def align4(v): return (v + 3) & ~3
+        off = 64
+        self.lat = struct.unpack_from(f"<{n}f", data, off); off = align4(off + n * 4)
+        self.lon = struct.unpack_from(f"<{n}f", data, off); off = align4(off + n * 4)
+        off = align4(off + (n + 1) * 4)
+        off = align4(off + m * 4)
+        off = align4(off + m * 2)
+        off = align4(off + m)
+        cc = self.cols * self.rows
+        self.cells = struct.unpack_from(f"<{cc + 1}I", data, off)
+
+    def snap(self, lat: float, lon: float, max_m: float = 3000.0):
+        lon_span = max(1e-5, self.max_lon - self.min_lon)
+        lat_span = max(1e-5, self.max_lat - self.min_lat)
+        cc = max(0, min(self.cols - 1, int(((lon - self.min_lon) / lon_span) * self.cols)))
+        cr = max(0, min(self.rows - 1, int(((lat - self.min_lat) / lat_span) * self.rows)))
+        cos_lat = math.cos(math.radians(lat))
+        mpdl = 111320.0 * cos_lat
+
+        best_u = -1
+        best_sq = max_m * max_m
+        for ring in range(0, 6):
+            for r in range(max(0, cr - ring), min(self.rows, cr + ring + 1)):
+                for c in range(max(0, cc - ring), min(self.cols, cc + ring + 1)):
+                    if ring > 0 and abs(r - cr) < ring and abs(c - cc) < ring:
+                        continue
+                    cid = r * self.cols + c
+                    for u in range(self.cells[cid], self.cells[cid + 1]):
+                        dy = (self.lat[u] - lat) * 111320.0
+                        dx = (self.lon[u] - lon) * mpdl
+                        d2 = dx * dx + dy * dy
+                        if d2 < best_sq:
+                            best_sq = d2
+                            best_u = u
+            if best_u != -1:
+                break
+        return best_u
+
+
+def post_statbank(table: str, variables: list):
+    body = json.dumps({"table": table, "format": "JSONSTAT", "lang": "en", "variables": variables}).encode()
+    req = urllib.request.Request(
+        STATBANK_URL,
+        data=body,
+        headers={"Content-Type": "application/json", "User-Agent": "reach1s/1.0"},
+    )
+    with urllib.request.urlopen(req, timeout=20) as r:
+        return json.loads(r.read().decode("utf-8"))
+
+
+def simplify_ring(ring, eps=0.0022):
+    # Iterative Douglas-Peucker simplification (2D lon/lat) to keep GeoJSON compact & crisp
+    pts = [(round(p[0], 4), round(p[1], 4)) for p in ring]
+    if len(pts) <= 6:
+        return [[p[0], p[1]] for p in pts]
+    eps2 = eps * eps
+
+    def perp_dist2(p, a, b):
+        dx = b[0] - a[0]
+        dy = b[1] - a[1]
+        if dx == 0.0 and dy == 0.0:
+            return (p[0] - a[0]) ** 2 + (p[1] - a[1]) ** 2
+        t = ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy)
+        t = max(0.0, min(1.0, t))
+        px = a[0] + t * dx
+        py = a[1] + t * dy
+        return (p[0] - px) ** 2 + (p[1] - py) ** 2
+
+    keep = [False] * len(pts)
+    keep[0] = True
+    keep[-1] = True
+    stack = [(0, len(pts) - 1)]
+    while stack:
+        lo, hi = stack.pop()
+        if hi - lo <= 1:
+            continue
+        max_d2 = -1.0
+        idx = -1
+        a, b = pts[lo], pts[hi]
+        for i in range(lo + 1, hi):
+            d2 = perp_dist2(pts[i], a, b)
+            if d2 > max_d2:
+                max_d2 = d2
+                idx = i
+        if max_d2 > eps2 and idx != -1:
+            keep[idx] = True
+            stack.append((lo, idx))
+            stack.append((idx, hi))
+
+    out = [[pts[i][0], pts[i][1]] for i in range(len(pts)) if keep[i]]
+    if len(out) < 4:
+        return None
+    if out[0] != out[-1]:
+        out.append(out[0])
+    return out
+
+
+def ring_area_abs(ring):
+    a = 0.0
+    for i in range(len(ring) - 1):
+        a += ring[i][0] * ring[i + 1][1] - ring[i + 1][0] * ring[i][1]
+    return abs(a) * 0.5
+
+
+def build_income_geojson():
+    print("[build-livability] Fetching 2025 Danmarks Statistik income data (IFOR22 + INDKP101)...")
+    d_med = post_statbank("IFOR22", [
+        {"code": "DECILGR", "values": ["5DC"]},
+        {"code": "KOMMUNEDK", "values": ["*"]},
+        {"code": "Tid", "values": ["2025"]},
+    ])["dataset"]
+    med_by_code = {}
+    k_idx = d_med["dimension"]["KOMMUNEDK"]["category"]["index"]
+    k_lbl = d_med["dimension"]["KOMMUNEDK"]["category"]["label"]
+    for code, i in k_idx.items():
+        if code != "000" and d_med["value"][i] is not None:
+            med_by_code[str(int(code)).zfill(3)] = (k_lbl[code], int(round(d_med["value"][i])))
+
+    d_wage = post_statbank("INDKP101", [
+        {"code": "OMRÅDE", "values": ["*"]},
+        {"code": "ENHED", "values": ["121"]},
+        {"code": "KOEN", "values": ["MOK"]},
+        {"code": "INDKOMSTTYPE", "values": ["115", "105"]},
+        {"code": "Tid", "values": ["2025"]},
+    ])["dataset"]
+    o_idx = d_wage["dimension"]["OMRÅDE"]["category"]["index"]
+    t_idx = d_wage["dimension"]["INDKOMSTTYPE"]["category"]["index"]
+    n_t = len(t_idx)
+    wage_by_code = {}
+    pretax_by_code = {}
+    for code, oi in o_idx.items():
+        if len(code) == 3 and code != "000":
+            c3 = str(int(code)).zfill(3)
+            v_w = d_wage["value"][oi * n_t + t_idx["115"]]
+            v_p = d_wage["value"][oi * n_t + t_idx["105"]]
+            if v_w is not None:
+                wage_by_code[c3] = int(round(v_w))
+            if v_p is not None:
+                pretax_by_code[c3] = int(round(v_p))
+
+    # Rank municipalities by median disposable income
+    sorted_codes = sorted(med_by_code.keys(), key=lambda c: -med_by_code[c][1])
+    rank_med = {c: i + 1 for i, c in enumerate(sorted_codes)}
+    sorted_wage = sorted(wage_by_code.keys(), key=lambda c: -wage_by_code[c])
+    rank_wage = {c: i + 1 for i, c in enumerate(sorted_wage)}
+
+    print("[build-livability] Downloading 98 Danish municipality boundaries...")
+    req = urllib.request.Request(MUNI_GEOJSON_URL, headers={"User-Agent": "reach1s/1.0"})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        raw_geo = json.loads(r.read().decode("utf-8"))
+
+    # Group features by 3-digit municipality code (some archipelagos have multiple polygons)
+    by_code_polys = {}
+    name_by_code = {}
+    for feat in raw_geo["features"]:
+        props = feat.get("properties", {})
+        c3 = str(int(props["lau_1"])).zfill(3)
+        name_by_code[c3] = props.get("label_dk") or props.get("label_en") or c3
+        geom = feat["geometry"]
+        polys = [geom["coordinates"]] if geom["type"] == "Polygon" else geom["coordinates"]
+        by_code_polys.setdefault(c3, []).extend(polys)
+
+    features = []
+    for c3, polys in sorted(by_code_polys.items()):
+        if c3 not in med_by_code:
+            continue
+        simplified_polys = []
+        best_area = -1.0
+        best_centroid = (55.7, 12.5)
+        for poly in polys:
+            ext = simplify_ring(poly[0], eps=0.0024)
+            if not ext:
+                continue
+            area = ring_area_abs(ext)
+            # Drop tiny uninhabited skerries (< 0.00004 deg^2 ~ 0.3 km^2) except if sole polygon
+            if area < 0.00004 and len(polys) > 1:
+                continue
+            if area > best_area:
+                best_area = area
+                cx = sum(p[0] for p in ext[:-1]) / max(1, len(ext) - 1)
+                cy = sum(p[1] for p in ext[:-1]) / max(1, len(ext) - 1)
+                best_centroid = (round(cy, 4), round(cx, 4))
+            simplified_polys.append([ext])
+        if not simplified_polys:
+            # Fallback keep largest polygon unpruned
+            ext = simplify_ring(polys[0][0], eps=0.0008)
+            if ext:
+                simplified_polys.append([ext])
+        if not simplified_polys:
+            continue
+
+        med_val = med_by_code[c3][1]
+        wage_val = wage_by_code.get(c3, 0)
+        pretax_val = pretax_by_code.get(c3, 0)
+        features.append({
+            "type": "Feature",
+            "properties": {
+                "code": c3,
+                "name": name_by_code[c3],
+                "medDisp": med_val,      # Exact 2025 median equivalised disposable income (DKK/yr)
+                "avgWage": wage_val,     # 2025 average gross wage/salary (DKK/yr)
+                "avgPreTax": pretax_val, # 2025 average pre-tax income (DKK/yr)
+                "rankMed": rank_med.get(c3, 99),
+                "rankWage": rank_wage.get(c3, 99),
+                "lat": best_centroid[0],
+                "lon": best_centroid[1],
+            },
+            "geometry": {
+                "type": "MultiPolygon",
+                "coordinates": simplified_polys,
+            },
+        })
+
+    out = {
+        "type": "FeatureCollection",
+        "source": "Danmarks Statistik 2025 (IFOR22 Median Disposable Income + INDKP101 Avg Gross Salary)",
+        "features": features,
+    }
+    INCOME_OUT.write_text(json.dumps(out, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    print(f"[build-livability] Wrote {INCOME_OUT} ({len(features)} municipalities, {INCOME_OUT.stat().st_size/1024:.1f} KB)")
+
+
+def build_avoid_areas():
+    """
+    Official Social- og Boligministeriet residential area lists (Dec 1, 2025):
+      - All 5/5 Parallelsamfund / Omdannelsesområder
+      - All 2/2 additional Udsatte boligområder (7/7 total Udsatte)
+      - Verified major Dec 1, 2025 Forebyggelsesområder across Denmark
+    """
+    areas = [
+        # --- Official Parallelsamfund & Omdannelsesområder (5/5, Dec 1, 2025) ---
+        {"n": "Tåstrupgård", "k": "Høje-Taastrup", "cat": "parallelsamfund", "lat": 55.6531, "lon": 12.2886},
+        {"n": "Vollsmose", "k": "Odense", "cat": "parallelsamfund", "lat": 55.4119, "lon": 10.4367},
+        {"n": "Gellerupparken / Toveshøj", "k": "Aarhus", "cat": "parallelsamfund", "lat": 56.1538, "lon": 10.1342},
+        {"n": "Bispehaven", "k": "Aarhus", "cat": "parallelsamfund", "lat": 56.1704, "lon": 10.1558},
+        {"n": "Sundparken", "k": "Horsens", "cat": "parallelsamfund", "lat": 55.8689, "lon": 9.8698},
+
+        # --- Additional Official Udsatte Boligområder (2/2, making 7/7 total Udsatte, Dec 1, 2025) ---
+        {"n": "Byparken / Skovparken", "k": "Svendborg", "cat": "udsat", "lat": 55.0686, "lon": 10.6085},
+        {"n": "Gammel Jennumparken", "k": "Randers", "cat": "udsat", "lat": 56.4730, "lon": 10.0365},
+
+        # --- Verified Official Forebyggelsesområder (Dec 1, 2025) ---
+        # København (official kk.dk Dec 1, 2025 list)
+        {"n": "Tingbjerg / Utterslevhuse", "k": "København", "cat": "forebyggelse", "lat": 55.7192, "lon": 12.4871},
+        {"n": "Bispeparken", "k": "København", "cat": "forebyggelse", "lat": 55.7118, "lon": 12.5322},
+        {"n": "Bellahøj", "k": "København", "cat": "forebyggelse", "lat": 55.7024, "lon": 12.5072},
+        {"n": "Blågården", "k": "København", "cat": "forebyggelse", "lat": 55.6869, "lon": 12.5572},
+        {"n": "Folehaven", "k": "København", "cat": "forebyggelse", "lat": 55.6548, "lon": 12.5015},
+        {"n": "Hørgården", "k": "København", "cat": "forebyggelse", "lat": 55.6540, "lon": 12.5960},
+        {"n": "Remisevænget", "k": "København", "cat": "forebyggelse", "lat": 55.6458, "lon": 12.5975},
+        {"n": "Sjælør Boulevard", "k": "København", "cat": "forebyggelse", "lat": 55.6525, "lon": 12.5268},
+        {"n": "Frederiksholm", "k": "København", "cat": "forebyggelse", "lat": 55.6484, "lon": 12.5356},
+        {"n": "Bispevænget mv.", "k": "København", "cat": "forebyggelse", "lat": 55.7068, "lon": 12.5284},
+        {"n": "Gullandsgården mv.", "k": "København", "cat": "forebyggelse", "lat": 55.6626, "lon": 12.6075},
+        {"n": "Abildgården mv.", "k": "København", "cat": "forebyggelse", "lat": 55.7102, "lon": 12.4848},
+        # Greater Copenhagen & Zealand
+        {"n": "Gadehavegård", "k": "Høje-Taastrup", "cat": "forebyggelse", "lat": 55.6596, "lon": 12.2994},
+        {"n": "Brøndby Nord Vej", "k": "Brøndby", "cat": "forebyggelse", "lat": 55.6637, "lon": 12.4352},
+        {"n": "Vejleåparken", "k": "Ishøj", "cat": "forebyggelse", "lat": 55.6132, "lon": 12.3575},
+        {"n": "Vapnagård", "k": "Helsingør", "cat": "forebyggelse", "lat": 56.0282, "lon": 12.5818},
+        {"n": "Nøjsomhed", "k": "Helsingør", "cat": "forebyggelse", "lat": 56.0247, "lon": 12.5955},
+        {"n": "Avedøre Stationsby", "k": "Hvidovre", "cat": "forebyggelse", "lat": 55.6238, "lon": 12.4519},
+        {"n": "Ringparken", "k": "Slagelse", "cat": "forebyggelse", "lat": 55.4148, "lon": 11.3490},
+        {"n": "Askerød (ex-udsat 2025)", "k": "Greve", "cat": "forebyggelse", "lat": 55.5954, "lon": 12.3277},
+        # Funen & Jutland
+        {"n": "Rosenhøj", "k": "Aarhus", "cat": "forebyggelse", "lat": 56.1180, "lon": 10.1656},
+        {"n": "Korskærparken", "k": "Fredericia", "cat": "forebyggelse", "lat": 55.5734, "lon": 9.7235},
+        {"n": "Skovvejen / Skovparken", "k": "Kolding", "cat": "forebyggelse", "lat": 55.4988, "lon": 9.4552},
+        {"n": "Finlandsparken", "k": "Vejle", "cat": "forebyggelse", "lat": 55.7168, "lon": 9.5553},
+        {"n": "Stengårdsvej", "k": "Esbjerg", "cat": "forebyggelse", "lat": 55.4922, "lon": 8.4670},
+        {"n": "Korsløkkeparken", "k": "Odense", "cat": "forebyggelse", "lat": 55.3944, "lon": 10.4228},
+    ]
+
+    out = {
+        "source": "Social- og Boligministeriet officielle lister pr. 1. december 2025",
+        "areas": areas,
+    }
+    AVOID_OUT.write_text(json.dumps(out, ensure_ascii=False, indent=2), encoding="utf-8")
+    core_n = sum(1 for a in areas if a["cat"] in ("parallelsamfund", "udsat"))
+    prev_n = sum(1 for a in areas if a["cat"] == "forebyggelse")
+    print(f"[build-livability] Wrote {AVOID_OUT} ({core_n} core Udsatte/Parallelsamfund + {prev_n} Forebyggelsesområder)")
+
+
+def fetch_boligsiden_page(page: int, per_page: int = 500):
+    params = urllib.parse.urlencode({
+        "addressTypes": "villa,terraced house",
+        "per_page": str(per_page),
+        "page": str(page),
+        "sortBy": "timeOnMarket",
+        "sortAscending": "true",
+    })
+    url = f"{BOLIGSIDEN_URL}?{params}"
+    req = urllib.request.Request(url, headers={"User-Agent": "reach1s/1.0", "Accept": "application/json"})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        return json.loads(r.read().decode("utf-8"))
+
+
+def build_houses_json():
+    print("[build-livability] Fetching live active houses (villas & terraced houses) from Boligsiden API...")
+    first = fetch_boligsiden_page(1, 500)
+    total_hits = int(first.get("totalHits", 0))
+    total_pages = min(20, math.ceil(total_hits / 500))  # Boligsiden API caps pagination at 10,000 results (20 pages)
+    print(f"[build-livability] Boligsiden reports {total_hits:,} active houses ({total_pages} pages)...")
+
+    all_cases = list(first.get("cases", []))
+    if total_pages > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=6) as ex:
+            futs = {ex.submit(fetch_boligsiden_page, p, 500): p for p in range(2, total_pages + 1)}
+            for fut in concurrent.futures.as_completed(futs):
+                try:
+                    data = fut.result()
+                    all_cases.extend(data.get("cases", []))
+                except Exception as exc:
+                    print(f"  [warn] page {futs[fut]} failed: {exc}")
+
+    snapper = RchSnapper(GRAPH_PATH)
+    seen = set()
+    records = []
+
+    for c in all_cases:
+        slug = c.get("slug") or ""
+        if not slug or slug in seen:
+            continue
+        price = c.get("priceCash")
+        coords = c.get("coordinates") or {}
+        lat = coords.get("lat")
+        lon = coords.get("lon")
+        if not price or price <= 0 or lat is None or lon is None:
+            continue
+        lat = float(lat)
+        lon = float(lon)
+        if not (54.3 <= lat <= 58.0 and 7.8 <= lon <= 15.6):
+            continue
+        u = snapper.snap(lat, lon)
+        if u < 0:
+            continue
+        seen.add(slug)
+
+        addr = c.get("address") or {}
+        muni = addr.get("municipality") or {}
+        road = f"{addr.get('roadName') or ''} {addr.get('houseNumber') or ''}".strip()
+        city = f"{addr.get('zipCode') or ''} {addr.get('cityName') or ''}".strip()
+        full_addr = ", ".join(p for p in [road, city] if p)
+        muni_code = str(int(muni["municipalityCode"])).zfill(3) if muni.get("municipalityCode") else ""
+        m2 = int(round(c.get("housingArea") or 0))
+        pm = int(round(c.get("perAreaPrice") or (price / m2 if m2 > 0 else 0)))
+        atype = 1 if (addr.get("addressType") or c.get("addressType")) == "terraced house" else 0
+
+        records.append({
+            "id": slug,
+            "p": int(round(price)),
+            "pm": pm,
+            "m2": m2,
+            "lot": int(round(c.get("lotArea") or 0)),
+            "r": int(c.get("numberOfRooms") or 0),
+            "y": int(c.get("yearBuilt") or 0),
+            "e": str(c.get("energyLabel") or "").upper(),
+            "t": atype,  # 0=Villa, 1=Terraced house
+            "a": full_addr,
+            "k": str(muni.get("name") or ""),
+            "kc": muni_code,
+            "lat": round(lat, 5),
+            "lon": round(lon, 5),
+            "u": u,
+        })
+
+    out = {
+        "source": "Boligsiden live active listings (villas & terraced houses)",
+        "totalCount": len(records),
+        "houses": records,
+    }
+    HOUSES_OUT.write_text(json.dumps(out, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    villas = sum(1 for r in records if r["t"] == 0)
+    terraced = sum(1 for r in records if r["t"] == 1)
+    print(f"[build-livability] Wrote {HOUSES_OUT} ({len(records):,} houses: {villas:,} villas, {terraced:,} terraced, {HOUSES_OUT.stat().st_size/(1024*1024):.2f} MB)")
+
+
+def main():
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    build_income_geojson()
+    build_avoid_areas()
+    build_houses_json()
+
+
+if __name__ == "__main__":
+    main()
