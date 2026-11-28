@@ -4,5 +4,6 @@ dist/
 data/*.osm.pbf
 data/*.bin
 data/*.geojson
+tools/osm2rch
 .DS_Store
 *.log
