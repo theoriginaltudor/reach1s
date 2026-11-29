@@ -133,6 +133,7 @@ export interface LivabilitySpreadRequest {
   schoolMaxMin: number;
   schoolType: SchoolTypeFilter;
   schoolTier: SchoolTierFilter;
+  steinerOnly?: boolean;
   minAvoidKm: number;
   includePrevention: boolean;
   savedIds?: string[];
@@ -155,6 +156,7 @@ export interface LivabilityInspectRequest {
   schoolMaxMin: number;
   schoolType: SchoolTypeFilter;
   schoolTier: SchoolTierFilter;
+  steinerOnly?: boolean;
   minAvoidKm: number;
   includePrevention: boolean;
   savedIds?: string[];
@@ -828,6 +830,7 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
         schoolMaxMin: msg.schoolMaxMin,
         schoolType: msg.schoolType,
         schoolTier: msg.schoolTier,
+        steinerOnly: msg.steinerOnly,
         minAvoidKm: msg.minAvoidKm,
         includePrevention: msg.includePrevention,
         savedIds: msg.savedIds,
@@ -875,6 +878,7 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
         schoolMaxMin: msg.schoolMaxMin,
         schoolType: msg.schoolType,
         schoolTier: msg.schoolTier,
+        steinerOnly: msg.steinerOnly,
         minAvoidKm: msg.minAvoidKm,
         includePrevention: msg.includePrevention,
         savedIds: msg.savedIds,

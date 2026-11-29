@@ -191,8 +191,11 @@ const spotTrafficFieldEl = document.getElementById("spot-traffic-field")!;
 const spotTrafficGroupEl = document.getElementById("spot-traffic-group")!;
 const spotRoomsGroupEl = document.getElementById("spot-rooms-group")!;
 const spotSchModeGroupEl = document.getElementById("spot-schmode-group")!;
+const spotTierFieldEl = document.getElementById("spot-tier-field")!;
 const spotTierGroupEl = document.getElementById("spot-tier-group")!;
+const spotSchTypeFieldEl = document.getElementById("spot-schtype-field")!;
 const spotSchTypeGroupEl = document.getElementById("spot-schtype-group")!;
+const spotSteinerToggle = document.getElementById("spot-steiner-toggle") as HTMLInputElement;
 const spotAvoidGroupEl = document.getElementById("spot-avoid-group")!;
 const spotTogglePrev = document.getElementById("spot-toggle-prev") as HTMLInputElement;
 const spotToggleHouses = document.getElementById("spot-toggle-houses") as HTMLInputElement;
@@ -342,6 +345,7 @@ let spotSortBy: HomeSortBy = "fit";
 let spotSchoolMode: SchoolTravelMode = "bike";
 let spotSchoolTier: SchoolTierFilter = "top25";
 let spotSchoolType: SchoolTypeFilter = "all";
+let spotSteinerOnly = false;
 let spotMinAvoidKm = 2.5;
 let spotIncludePrev = true;
 let spotShowHouses = true;
@@ -421,6 +425,8 @@ function commuteModeWord(mode: CommuteMode): string {
 function syncCustomizeSummary(): void {
   const isTransit = spotCommuteMode !== "car";
   spotTrafficFieldEl.hidden = isTransit;
+  spotTierFieldEl.hidden = spotSteinerOnly;
+  spotSchTypeFieldEl.hidden = spotSteinerOnly;
   spotCommuteLabelEl.textContent =
     spotCommuteMode === "transit"
       ? "Max transit to work"
@@ -428,7 +434,11 @@ function syncCustomizeSummary(): void {
         ? "Max bike + train to work"
         : "Max drive to work";
 
-  const schLbl = spotSchoolMode === "walk" ? "Walk 10m school" : "Bike 10m school";
+  const schLbl = spotSteinerOnly
+    ? `Rudolf Steiner (${spotSchoolMode === "walk" ? "10m walk" : "10m bike"})`
+    : spotSchoolMode === "walk"
+      ? "Walk 10m school"
+      : "Bike 10m school";
   const roomLbl = spotMinRooms > 0 ? `${spotMinRooms}+ rooms` : "any size";
   if (isTransit) {
     const modeLbl = spotCommuteMode === "transit" ? "transit" : "bike+train";
@@ -871,6 +881,7 @@ function ensureMapLayers(): void {
       bestSchoolGpa: Number(p.schGpa ?? 0) || null,
       bestSchoolRank: null,
       bestSchoolType: Number(p.schType ?? -1) === 1 ? 1 : Number(p.schType ?? -1) === 0 ? 0 : null,
+      bestSchoolIsSteiner: Number(p.schSteiner ?? 0) === 1,
       schoolTravelMin: Number(p.schMin ?? -1) >= 0 ? Number(p.schMin) : null,
       hospitalMin: Number(p.hospMin ?? -1) >= 0 ? Number(p.hospMin) : null,
       hospitalName: String(p.hospName ?? "") || null,
@@ -1097,11 +1108,20 @@ function showHousePopup(item: ScoredHouse): void {
   if (activePopup) activePopup.remove();
   const h = item.house;
   const schModeLbl = spotSchoolMode === "walk" ? "walk" : "bike";
-  const schKindTag =
-    item.bestSchoolType === 0 ? "Public" : item.bestSchoolType === 1 ? "Private" : "";
+  const schKindTag = item.bestSchoolIsSteiner
+    ? "Rudolf Steiner"
+    : item.bestSchoolType === 0
+      ? "Public"
+      : item.bestSchoolType === 1
+        ? "Private"
+        : "";
   const schRow = item.bestSchoolName
-    ? `<strong>School:</strong> ${escapeHtml(item.bestSchoolName)}${schKindTag ? ` (${schKindTag})` : ""} · GPA ${item.bestSchoolGpa?.toFixed(1)}, ${Math.round(item.schoolTravelMin ?? 0)} min ${schModeLbl}`
-    : `<strong>School:</strong> No top-ranked school within 10 min ${schModeLbl}`;
+    ? item.bestSchoolIsSteiner
+      ? `<strong>School:</strong> ${escapeHtml(item.bestSchoolName)} (Rudolf Steiner) · ${Math.round(item.schoolTravelMin ?? 0)} min ${schModeLbl}`
+      : `<strong>School:</strong> ${escapeHtml(item.bestSchoolName)}${schKindTag ? ` (${schKindTag})` : ""} · GPA ${item.bestSchoolGpa?.toFixed(1)}, ${Math.round(item.schoolTravelMin ?? 0)} min ${schModeLbl}`
+    : spotSteinerOnly
+      ? `<strong>School:</strong> No Rudolf Steiner school within 10 min ${schModeLbl}`
+      : `<strong>School:</strong> No top-ranked school within 10 min ${schModeLbl}`;
   const erRow = item.hospitalName
     ? `<strong>Nearest ER:</strong> ${escapeHtml(item.hospitalName)} (${Math.round(item.hospitalMin ?? 0)} min drive)`
     : `<strong>Nearest ER:</strong> 30+ min drive`;
@@ -1189,8 +1209,12 @@ function showNeighborhoodSnapshot(snap: NeighborhoodSnapshot): void {
     ? `<strong>Transit:</strong> Weekday AM + PM avg <span class="rel-tag ${rel.cls}">${rel.detail}</span>`
     : "";
   const schStr = snap.schoolName
-    ? `${escapeHtml(snap.schoolName)}${schKindTag ? ` (${schKindTag})` : ""} · GPA ${snap.schoolGpa?.toFixed(1)}, ${Math.round(snap.schoolTravelMin ?? 0)} min ${schModeLbl}`
-    : `No top-ranked school within 10 min ${schModeLbl}`;
+    ? snap.schoolIsSteiner
+      ? `${escapeHtml(snap.schoolName)} (Rudolf Steiner) · ${Math.round(snap.schoolTravelMin ?? 0)} min ${schModeLbl}`
+      : `${escapeHtml(snap.schoolName)}${schKindTag ? ` (${schKindTag})` : ""} · GPA ${snap.schoolGpa?.toFixed(1)}, ${Math.round(snap.schoolTravelMin ?? 0)} min ${schModeLbl}`
+    : spotSteinerOnly
+      ? `No Rudolf Steiner school within 10 min ${schModeLbl}`
+      : `No top-ranked school within 10 min ${schModeLbl}`;
   const erStr = snap.hospitalName
     ? `${escapeHtml(snap.hospitalName)} (${Math.round(snap.hospitalMin ?? 0)} min drive)`
     : "30+ min drive";
@@ -1254,6 +1278,7 @@ function buildSpotPayload(lat: number, lon: number) {
     schoolMaxMin: 10,
     schoolType: spotSchoolType,
     schoolTier: spotSchoolTier,
+    steinerOnly: spotSteinerOnly,
     minAvoidKm: spotMinAvoidKm,
     includePrevention: spotIncludePrev,
     savedIds: [...savedHouseIds],
@@ -1379,8 +1404,11 @@ function renderSpotHouses(
       }
     }
     if (item.bestSchoolName) {
+      const schTag = item.bestSchoolIsSteiner
+        ? `${escapeHtml(item.bestSchoolName)} (Steiner)`
+        : `${escapeHtml(item.bestSchoolName)} (${item.bestSchoolGpa?.toFixed(1)})`;
       chips.push(
-        `<span class="info-chip good">${Math.round(item.schoolTravelMin ?? 0)}m ${schModeLbl} · ${escapeHtml(item.bestSchoolName)} (${item.bestSchoolGpa?.toFixed(1)})</span>`,
+        `<span class="info-chip good">${Math.round(item.schoolTravelMin ?? 0)}m ${schModeLbl} · ${schTag}</span>`,
       );
     }
     if (item.hospitalMin !== null && item.hospitalMin <= 20) {
@@ -2252,6 +2280,11 @@ spotSortSelect.addEventListener("change", () => {
 spotSavedBtn.addEventListener("click", () => {
   showSavedOnly = !showSavedOnly;
   renderSpotHouses(lastSpotHouses, lastSpotTotal, lastSpotDream);
+});
+
+spotSteinerToggle.addEventListener("change", () => {
+  spotSteinerOnly = spotSteinerToggle.checked;
+  requestSpotSpread(currentWork.lat, currentWork.lon, false);
 });
 
 spotTogglePrev.addEventListener("change", () => {

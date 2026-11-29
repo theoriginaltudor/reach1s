@@ -519,6 +519,12 @@ body,
   cursor: pointer;
 }
 
+.steiner-toggle {
+  padding: 2px 3px;
+  margin: -2px 0;
+  color: #cbd5e1;
+}
+
 /* Matching Family Homes Hero List (Single smooth scroll area) */
 .homes-section {
   display: flex;

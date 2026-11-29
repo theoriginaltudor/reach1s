@@ -200,15 +200,71 @@ def main():
         r["ru"] = i
 
     final_records.sort(key=lambda x: x["rg"])
+
+    # Also append all active official Rudolf Steiner / Waldorf grundskoler from STIL
+    # (Exam-free / prøvefri schools do not appear in the 9th-grade FP9 exam table!)
+    existing_ids = {r["id"] for r in final_records}
+    steiner_terms = ("steiner", "waldorf", "vidar skolen", "michael skolen", "michaelskolen", "kristofferskolen", "freja skolen")
+    steiner_added = 0
+    for row in stil_raw:
+        if row.get("institutionType") != "Friskoler og private grundskoler":
+            continue
+        if row.get("activeCode") not in (1, 2, "1", "2") or row.get("monthTerminated") is not None:
+            continue
+        nm = (row.get("institutionName") or "").strip()
+        web = (row.get("website") or "").lower()
+        eml = (row.get("email") or "").lower()
+        hay = f"{nm.lower()} {web} {eml}"
+        if not any(k in hay for k in steiner_terms):
+            continue
+        sid = str(row.get("institutionNumber") or "").zfill(6)
+        if sid in existing_ids:
+            # Tag if already present
+            for rec in final_records:
+                if rec["id"] == sid:
+                    rec["st"] = 1
+            continue
+        if row.get("latitude") is None or row.get("longitude") is None:
+            continue
+        lat = float(row["latitude"])
+        lon = float(row["longitude"])
+        if not (54.3 <= lat <= 58.0 and 7.8 <= lon <= 15.6):
+            continue
+        u = snapper.snap(lat, lon)
+        if u < 0:
+            continue
+        addr_parts = [p for p in [row.get("address"), f"{row.get('postalCode') or ''} {row.get('postalDistrict') or ''}".strip()] if p]
+        kommune = (row.get("locationMunicipality") or "").replace(" Kommune", "").replace("s Kommune", "").strip()
+        final_records.append({
+            "id": sid,
+            "n": nm,
+            "t": 1,
+            "st": 1,
+            "k": kommune,
+            "a": ", ".join(addr_parts),
+            "g": 0.0,
+            "e": 0.0,
+            "ue": 0.0,
+            "sig": 0,
+            "lat": round(lat, 5),
+            "lon": round(lon, 5),
+            "u": u,
+            "rg": 9999,
+            "ru": 9999,
+        })
+        existing_ids.add(sid)
+        steiner_added += 1
+
     OUT_PATH.write_text(json.dumps({
-        "source": "Børne- og Undervisningsministeriet / STIL & CEPOS 2026 (3-årig 9. kl. afgangsprøve)",
+        "source": "Børne- og Undervisningsministeriet / STIL & CEPOS 2026 (3-årig 9. kl. afgangsprøve + aktive Steinerskoler)",
         "totalDaySchools": len(day_schools),
+        "steinerCount": steiner_added,
         "schools": final_records,
     }, ensure_ascii=False), encoding="utf-8")
 
     pub_cnt = sum(1 for r in final_records if r["t"] == 0)
-    priv_cnt = sum(1 for r in final_records if r["t"] == 1)
-    print(f"[build-schools] Exact STIL ID match: {len(final_records)} / {len(day_schools)} ({100*len(final_records)/len(day_schools):.1f}%) -> {pub_cnt} Folkeskoler, {priv_cnt} Friskoler/Privatskoler")
+    priv_cnt = sum(1 for r in final_records if r["t"] == 1 and not r.get("st"))
+    print(f"[build-schools] Exact STIL ID match: {len(final_records) - steiner_added} / {len(day_schools)} -> {pub_cnt} Folkeskoler, {priv_cnt} Friskoler/Privatskoler + {steiner_added} active Rudolf Steiner schools")
     if missing:
         print(f"[build-schools] Missing ({len(missing)}): {[m['name'] for m in missing[:10]]}")
     print(f"[build-schools] Wrote {OUT_PATH} ({OUT_PATH.stat().st_size/1024:.1f} KB)")

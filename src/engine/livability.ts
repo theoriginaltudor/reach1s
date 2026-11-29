@@ -138,6 +138,7 @@ export interface LivabilityQuery {
   schoolMaxMin: number; // e.g. 10
   schoolType: SchoolTypeFilter; // all | public | private
   schoolTier: SchoolTierFilter; // top10 | top25 | gpa85 | all
+  steinerOnly?: boolean; // When true, bypasses Top-25%/GPA and matches ONLY official Rudolf Steiner schools
   minAvoidKm: number; // e.g. 1.5, 2.5, 4.0
   includePrevention: boolean;
   savedIds?: readonly string[]; // Always preserve saved shortlist homes past top-80 cap
@@ -153,6 +154,7 @@ export interface NeighborhoodSnapshot {
   schoolName: string | null;
   schoolGpa: number | null;
   schoolType: 0 | 1 | null;
+  schoolIsSteiner: boolean;
   schoolTravelMin: number | null;
   hospitalMin: number | null;
   hospitalName: string | null;
@@ -180,6 +182,7 @@ export interface ScoredHouse {
   bestSchoolGpa: number | null;
   bestSchoolRank: number | null;
   bestSchoolType: 0 | 1 | null;
+  bestSchoolIsSteiner: boolean;
   schoolTravelMin: number | null;
   hospitalMin: number | null;
   hospitalName: string | null;
@@ -356,7 +359,10 @@ export class LivabilityEngine {
   }
 
   private getTopSchoolField(query: LivabilityQuery): CachedSchoolField {
-    const key = `${query.schoolMode}:${query.schoolMaxMin}:${query.schoolType}:${query.schoolTier}`;
+    const isSteiner = Boolean(query.steinerOnly);
+    const key = isSteiner
+      ? `${query.schoolMode}:${query.schoolMaxMin}:steiner`
+      : `${query.schoolMode}:${query.schoolMaxMin}:${query.schoolType}:${query.schoolTier}`;
     if (this.cachedSchoolField && this.cachedSchoolField.key === key) {
       return this.cachedSchoolField;
     }
@@ -365,6 +371,7 @@ export class LivabilityEngine {
       schoolType: query.schoolType,
       rankBy: "gpa" as const,
       tier: query.schoolTier,
+      steinerOnly: isSteiner,
     };
     const maxSec = query.schoolMaxMin * 60;
     const { timeSec, schoolIdx, qualifying } = this.schoolEngine.computeNodeSchoolField(
@@ -1093,9 +1100,10 @@ export class LivabilityEngine {
           commuteMin: commMin,
           commuteRelTier: relTier,
           bestSchoolName: matchedSch ? matchedSch.n : null,
-          bestSchoolGpa: matchedSch ? matchedSch.g : null,
-          bestSchoolRank: matchedSch ? matchedSch.rg : null,
+          bestSchoolGpa: matchedSch && !matchedSch.st ? matchedSch.g : null,
+          bestSchoolRank: matchedSch && !matchedSch.st ? matchedSch.rg : null,
           bestSchoolType: matchedSch ? matchedSch.t : null,
+          bestSchoolIsSteiner: Boolean(matchedSch?.st === 1),
           schoolTravelMin: hasTopSchool ? schSec / 60 : null,
           hospitalMin: hospMin,
           hospitalName: hospName,
@@ -1125,6 +1133,7 @@ export class LivabilityEngine {
     //   1) Fewer rooms / smaller m² & gentler ER weight
     //   2) Extend Work commute up to 60 min (1 hour)
     //   3) Also include other home types (houses + apartments) within 60 min
+    const schoolLabel = query.steinerOnly ? "Rudolf Steiner schools" : "top schools";
     const needsFallback = candidates.length < 3 || dreamHouseCount === 0;
     if (needsFallback) {
       // Step 1: Relax rooms & size first (keep commute & homeType & budget)
@@ -1141,11 +1150,11 @@ export class LivabilityEngine {
         if (step1.list.length >= 3 && (step1.dreamCount > 0 || dreamHouseCount === 0)) {
           candidates = step1.list;
           dreamHouseCount = step1.dreamCount;
-          relaxedNote = `Few exact ${query.minRooms}+ room matches under budget — showing next-best homes with ${relaxedRooms > 0 ? `${relaxedRooms}+ rooms` : "flexible size"} (budget & top schools kept).`;
+          relaxedNote = `Few exact ${query.minRooms}+ room matches under budget — showing next-best homes with ${relaxedRooms > 0 ? `${relaxedRooms}+ rooms` : "flexible size"} (budget & ${schoolLabel} kept).`;
         }
       }
 
-      // Step 2: Still < 3 viable matches (or 0 near top schools)? Extend Work commute up to 60 min!
+      // Step 2: Still < 3 viable matches (or 0 near qualifying schools)? Extend Work commute up to 60 min!
       if ((candidates.length < 3 || dreamHouseCount === 0) && query.maxCommuteMin < 60) {
         const extSolve = solveCommute(3600);
         const extReach = extSolve.reach;
@@ -1173,7 +1182,7 @@ export class LivabilityEngine {
         if (step2.list.length > candidates.length || step2.dreamCount > dreamHouseCount) {
           candidates = step2.list;
           dreamHouseCount = step2.dreamCount;
-          relaxedNote = `No exact matches in ${query.maxCommuteMin} min — showing next-best homes under budget by relaxing ${relaxedParts.join(" & ")} (school proximity prioritized).`;
+          relaxedNote = `No exact matches in ${query.maxCommuteMin} min — showing next-best homes under budget by relaxing ${relaxedParts.join(" & ")} (${query.steinerOnly ? "Rudolf Steiner proximity" : "school proximity"} prioritized).`;
         }
       } else if (candidates.length < 3 && query.homeType !== "all") {
         // Already at 60m commute: relax homeType & rooms while keeping budget hard
@@ -1188,7 +1197,7 @@ export class LivabilityEngine {
         if (step3.list.length > candidates.length) {
           candidates = step3.list;
           dreamHouseCount = step3.dreamCount;
-          relaxedNote = `Few ${query.homeType === "house" ? "houses" : "apartments"} under budget — showing all home types & sizes (budget & top schools kept).`;
+          relaxedNote = `Few ${query.homeType === "house" ? "houses" : "apartments"} under budget — showing all home types & sizes (budget & ${schoolLabel} kept).`;
         }
       }
     }
@@ -1244,6 +1253,7 @@ export class LivabilityEngine {
           schName: item.bestSchoolName ?? "",
           schGpa: item.bestSchoolGpa ?? 0,
           schType: item.bestSchoolType ?? -1,
+          schSteiner: item.bestSchoolIsSteiner ? 1 : 0,
           hospMin: item.hospitalMin !== null ? Number(item.hospitalMin.toFixed(1)) : -1,
           hospName: item.hospitalName ?? "",
           playMin: item.playgroundWalkMin ?? -1,
@@ -1379,8 +1389,9 @@ export class LivabilityEngine {
       commuteMin,
       commuteRelTier,
       schoolName: sch ? sch.n : null,
-      schoolGpa: sch ? sch.g : null,
+      schoolGpa: sch && !sch.st ? sch.g : null,
       schoolType: sch ? sch.t : null,
+      schoolIsSteiner: Boolean(sch?.st === 1),
       schoolTravelMin: sch ? schSec / 60 : null,
       hospitalMin,
       hospitalName,
