@@ -2,81 +2,250 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta
-      name="viewport"
-      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
-    />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#0f172a" />
-    <title>reach1s — Sub-Second Browser Road Reachability &amp; Emergency Access Optimizer</title>
+    <title>reach1s — Denmark Family Home Finder</title>
   </head>
   <body>
     <div id="map"></div>
 
-    <!-- Compact floating status pill visible on mobile so the map stays unobstructed -->
+    <!-- Subtle loading pill (auto-hides once ready) -->
+    <div class="loading-toast" id="loading-toast">
+      <span class="spinner" id="spinner"></span>
+      <span id="status-text">Loading Denmark map data…</span>
+    </div>
+
+    <!-- Compact floating bar visible on mobile only -->
     <header class="mobile-bar" id="mobile-bar">
       <div class="mobile-brand">
         <span class="brand-dot"></span>
         <span class="mobile-title">reach1s</span>
         <span class="mobile-latency" id="mobile-latency">Loading…</span>
       </div>
-      <div class="mobile-legend" id="mobile-legend" aria-label="Isochrone legend">
-        <span><i class="swatch s15"></i>15</span>
-        <span><i class="swatch s30"></i>30</span>
-        <span><i class="swatch s45"></i>45</span>
-        <span><i class="swatch s60"></i>60m</span>
+      <div class="mobile-legend" id="mobile-legend" aria-label="Map legend">
+        <span><i class="swatch" style="background:#ef4444"></i>Avoid</span>
+        <span><i class="swatch" style="background:#10b981"></i>Ideal</span>
       </div>
     </header>
 
     <aside class="hud" id="hud">
-      <!-- Mobile sheet handle (hidden on desktop) -->
+      <!-- Mobile bottom sheet handle (collapsed shows ONLY budget + matching homes summary) -->
       <button
         type="button"
         class="sheet-handle-btn"
         id="sheet-toggle"
         aria-expanded="false"
-        aria-label="Toggle details drawer"
+        aria-label="Toggle home finder panel"
       >
         <span class="sheet-grabber"></span>
         <span class="sheet-handle-row">
-          <span class="sheet-summary" id="sheet-summary">Midday Normal · Tap map to move pin</span>
-          <span class="sheet-chevron" id="sheet-chevron">Details ▴</span>
+          <span class="sheet-summary" id="sheet-summary">4.5M DKK · Finding great family homes…</span>
+          <span class="sheet-chevron" id="sheet-chevron">Browse ▴</span>
         </span>
       </button>
 
-      <div class="hud-header desktop-only">
+      <!-- Clean minimal header with secondary Tools dropdown -->
+      <div class="hud-header">
         <div class="brand">
           <span class="brand-dot"></span>
-          <h1>reach1s</h1>
-          <span class="badge">ZERO-SERVER</span>
+          <div class="brand-titles">
+            <h1>reach1s</h1>
+            <p class="subtitle" id="hud-subtitle">Family Home Finder · Denmark</p>
+          </div>
+          <div class="tools-menu-wrap">
+            <button
+              type="button"
+              class="tools-btn"
+              id="tools-menu-btn"
+              aria-haspopup="menu"
+              aria-expanded="false"
+            >
+              Tools ▾
+            </button>
+            <div class="tools-dropdown" id="tools-dropdown" role="menu" hidden>
+              <button type="button" class="tools-item active" data-mode="spot" role="menuitem">
+                <span>Family Home Finder</span>
+                <small>Commute, schools, parks, ER &amp; homes</small>
+              </button>
+              <button type="button" class="tools-item" data-mode="schools" role="menuitem">
+                <span>Schools Explorer</span>
+                <small>All 1,228 ranked schools (walk &amp; bike)</small>
+              </button>
+              <button type="button" class="tools-item" data-mode="drive" role="menuitem">
+                <span>Drive Time Map</span>
+                <small>1-hour car reachability contours</small>
+              </button>
+              <button type="button" class="tools-item" data-mode="optimizer" role="menuitem">
+                <span>Emergency Planner</span>
+                <small>Hospital, fire, ambulance &amp; AED coverage</small>
+              </button>
+            </div>
+          </div>
         </div>
-        <p class="subtitle">Client-side Denmark reachability &amp; access optimizer</p>
       </div>
 
-      <!-- Mode Switcher: Spot Finder | Drive | Optimizer | Schools -->
-      <div class="mode-tabs" role="tablist">
-        <button type="button" class="mode-tab active" id="tab-spot" role="tab" aria-selected="true">
-          Spot Finder
-        </button>
-        <button type="button" class="mode-tab" id="tab-schools" role="tab" aria-selected="false">
-          Schools
-        </button>
-        <button type="button" class="mode-tab" id="tab-drive" role="tab" aria-selected="false">
-          Drive
-        </button>
-        <button type="button" class="mode-tab" id="tab-optimizer" role="tab" aria-selected="false">
-          Optimizer
-        </button>
+      <!-- ================= FAMILY HOME FINDER (PRIMARY CALM VIEW) ================= -->
+      <div class="hud-collapsible hud-spot-layout" id="panel-spot">
+        <div class="spot-primary-controls">
+          <!-- 1. Work Location Search -->
+          <div class="work-search-wrap">
+            <label class="field-label" for="work-search-input">Where do you work?</label>
+            <div class="work-input-box">
+              <span class="work-dot-icon" aria-hidden="true">W</span>
+              <input
+                type="text"
+                id="work-search-input"
+                value="Copenhagen Center"
+                placeholder="Search city or drag purple W pin…"
+                autocomplete="off"
+              />
+            </div>
+            <div class="work-suggestions" id="work-suggestions" hidden></div>
+          </div>
+
+          <!-- 2. Max Budget Slider (Default: 4.5M DKK) -->
+          <div class="budget-block">
+            <div class="budget-head">
+              <label class="field-label" for="spot-budget-slider">Max budget</label>
+              <span class="budget-val" id="spot-budget-val">4.5M DKK</span>
+            </div>
+            <input type="range" id="spot-budget-slider" min="2" max="15" step="0.5" value="4.5" />
+          </div>
+
+          <!-- 3. Home Type (Houses & Apartments) -->
+          <div class="seg-group" id="spot-hometype-group" role="group" aria-label="Home type">
+            <button type="button" class="seg-btn active" data-htype="all">All homes</button>
+            <button type="button" class="seg-btn" data-htype="house">Houses</button>
+            <button type="button" class="seg-btn" data-htype="apartment">Apartments</button>
+          </div>
+
+          <!-- 4. Progressive Disclosure Drawer Toggle (All fine-grained knobs hidden here by default) -->
+          <button
+            type="button"
+            class="customize-toggle"
+            id="spot-filters-toggle"
+            aria-expanded="false"
+          >
+            <span class="customize-summary" id="spot-active-summary">
+              30m rush commute · Bike 10m to school · 3+ rooms
+            </span>
+            <span class="customize-caret" id="spot-filters-caret">Filters &amp; Map ▾</span>
+          </button>
+
+          <!-- Collapsible Customize & Map Layers Drawer (Closed by Default!) -->
+          <div class="customize-drawer" id="spot-filters-drawer" hidden>
+            <div class="drawer-field">
+              <span class="field-label">Max drive to work</span>
+              <div class="seg-group" id="spot-commute-group">
+                <button type="button" class="seg-btn" data-cmin="20">20 min</button>
+                <button type="button" class="seg-btn active" data-cmin="30">30 min</button>
+                <button type="button" class="seg-btn" data-cmin="45">45 min</button>
+                <button type="button" class="seg-btn" data-cmin="60">60 min</button>
+              </div>
+            </div>
+
+            <div class="drawer-field">
+              <span class="field-label">Commute traffic</span>
+              <div class="seg-group" id="spot-traffic-group">
+                <button type="button" class="seg-btn active" data-tprof="morning-peak">08:00 Rush</button>
+                <button type="button" class="seg-btn" data-tprof="midday">Midday</button>
+                <button type="button" class="seg-btn" data-tprof="evening-peak">16:30 Rush</button>
+                <button type="button" class="seg-btn" data-tprof="free-flow">No traffic</button>
+              </div>
+            </div>
+
+            <div class="drawer-field">
+              <span class="field-label">Minimum rooms</span>
+              <div class="seg-group" id="spot-rooms-group">
+                <button type="button" class="seg-btn" data-rooms="0">Any</button>
+                <button type="button" class="seg-btn active" data-rooms="3">3+ rooms</button>
+                <button type="button" class="seg-btn" data-rooms="4">4+ rooms</button>
+              </div>
+            </div>
+
+            <div class="drawer-field">
+              <span class="field-label">Kids' own trip to school (max 10 min)</span>
+              <div class="seg-group" id="spot-schmode-group">
+                <button type="button" class="seg-btn" data-smode="walk">Walk</button>
+                <button type="button" class="seg-btn active" data-smode="bike">Bike</button>
+              </div>
+            </div>
+
+            <div class="drawer-field">
+              <span class="field-label">School exam ranking</span>
+              <div class="seg-group" id="spot-tier-group">
+                <button type="button" class="seg-btn" data-stier="top10">Top 10%</button>
+                <button type="button" class="seg-btn active" data-stier="top25">Top 25%</button>
+                <button type="button" class="seg-btn" data-stier="gpa85">GPA ≥ 8.5</button>
+              </div>
+            </div>
+
+            <div class="drawer-field">
+              <span class="field-label">School type</span>
+              <div class="seg-group" id="spot-schtype-group">
+                <button type="button" class="seg-btn active" data-stype="all">All</button>
+                <button type="button" class="seg-btn" data-stype="public">Public</button>
+                <button type="button" class="seg-btn" data-stype="private">Private</button>
+              </div>
+            </div>
+
+            <div class="drawer-field">
+              <span class="field-label">Buffer from official watch-list areas</span>
+              <div class="seg-group" id="spot-avoid-group">
+                <button type="button" class="seg-btn" data-akm="1.5">1.5 km</button>
+                <button type="button" class="seg-btn active" data-akm="2.5">2.5 km</button>
+                <button type="button" class="seg-btn" data-akm="4">4 km</button>
+              </div>
+              <label class="mini-check drawer-check">
+                <input type="checkbox" id="spot-toggle-prev" checked />
+                <span>Also avoid prevention areas</span>
+              </label>
+            </div>
+
+            <div class="drawer-field">
+              <span class="field-label">Map layers</span>
+              <div class="spot-toggles">
+                <label class="mini-check">
+                  <input type="checkbox" id="spot-toggle-houses" checked />
+                  <span>Show home pins</span>
+                </label>
+                <label class="mini-check">
+                  <input type="checkbox" id="spot-toggle-income" />
+                  <span>Median income map</span>
+                </label>
+                <label class="mini-check">
+                  <input type="checkbox" id="spot-toggle-avoid" />
+                  <span>Watch-list circles</span>
+                </label>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Matching Homes Hero Section -->
+        <div class="homes-section">
+          <div class="homes-header">
+            <div class="homes-title-group">
+              <span class="homes-count" id="spot-houses-title">Matching homes</span>
+              <button type="button" class="saved-filter-btn" id="spot-saved-btn" hidden>
+                Saved (0)
+              </button>
+            </div>
+            <select class="sort-select" id="spot-sort-select" aria-label="Sort homes">
+              <option value="fit">Best family fit</option>
+              <option value="price">Lowest price</option>
+              <option value="commute">Fastest to work</option>
+            </select>
+          </div>
+          <div class="homes-list" id="spot-houses-list"></div>
+          <p class="tap-tip">Tap anywhere on the map to inspect a neighborhood, or drag the purple <strong>W</strong> pin to move work.</p>
+        </div>
       </div>
 
-      <div class="status-row desktop-only" id="status-row">
-        <span class="spinner" id="spinner"></span>
-        <span id="status-text">Loading Denmark road graph…</span>
-      </div>
-
-      <!-- Shared Historical Traffic Control (Drive Zone & Optimizer; hidden in Schools mode) -->
-      <div class="traffic-panel" id="traffic-panel">
+      <!-- Shared Traffic Panel (Only shown in secondary Drive / Optimizer tools) -->
+      <div class="traffic-panel" id="traffic-panel" hidden>
         <div class="traffic-header">
-          <span class="section-label">Historical Traffic</span>
+          <span class="section-label">Traffic time of day</span>
           <label class="toggle-wrap" for="traffic-toggle">
             <input type="checkbox" id="traffic-toggle" checked />
             <span class="toggle-track"><span class="toggle-thumb"></span></span>
@@ -84,19 +253,81 @@
           </label>
         </div>
         <div class="time-pills" id="time-pills"></div>
-        <div class="traffic-note" id="traffic-note">Midday Normal (10:00–14:30)</div>
+        <div class="traffic-note" id="traffic-note">Morning Rush (07:30–09:00)</div>
       </div>
 
-      <!-- ================= MILESTONE 1: DRIVE ZONE PANEL ================= -->
+      <!-- ================= SECONDARY TOOL: SCHOOLS EXPLORER ================= -->
+      <div class="hud-collapsible" id="panel-schools" hidden>
+        <div class="school-controls">
+          <div class="drawer-field">
+            <span class="field-label">Kids' travel mode &amp; max time</span>
+            <div class="school-row">
+              <div class="seg-group" id="school-mode-group">
+                <button type="button" class="seg-btn" data-mode="walk">Walk</button>
+                <button type="button" class="seg-btn active" data-mode="bike">Bike</button>
+              </div>
+              <div class="seg-group" id="school-time-group">
+                <button type="button" class="seg-btn" data-min="5">5 min</button>
+                <button type="button" class="seg-btn active" data-min="10">10 min</button>
+                <button type="button" class="seg-btn" data-min="15">15 min</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="drawer-field">
+            <span class="field-label">School type &amp; ranking</span>
+            <div class="school-row">
+              <div class="seg-group" id="school-type-group">
+                <button type="button" class="seg-btn active" data-stype="all">All</button>
+                <button type="button" class="seg-btn" data-stype="public">Public</button>
+                <button type="button" class="seg-btn" data-stype="private">Private</button>
+              </div>
+              <div class="seg-group" id="school-rank-group">
+                <button type="button" class="seg-btn active" data-rank="gpa">Exam GPA</button>
+                <button type="button" class="seg-btn" data-rank="ue">Value-add</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="drawer-field">
+            <span class="field-label">Highlight school tier</span>
+            <div class="seg-group seg-four" id="school-tier-group">
+              <button type="button" class="seg-btn active" data-tier="top10">Top 10%</button>
+              <button type="button" class="seg-btn" data-tier="top25">Top 25%</button>
+              <button type="button" class="seg-btn" data-tier="gpa85">GPA ≥ 8.5</button>
+              <button type="button" class="seg-btn" data-tier="all">All</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="school-summary-bar" id="school-zone-summary">
+          Loading official 2026 school catchments…
+        </div>
+
+        <div class="school-home-card" id="school-home-card">
+          <div class="school-home-head">
+            <span class="school-home-title" id="school-home-title">Reachable from Home pin</span>
+            <span class="school-home-badge" id="school-home-badge">—</span>
+          </div>
+          <div class="school-list" id="school-list"></div>
+        </div>
+
+        <div class="presets">
+          <span class="section-label">Jump to area</span>
+          <div class="preset-buttons" id="school-city-buttons"></div>
+        </div>
+      </div>
+
+      <!-- ================= SECONDARY TOOL: DRIVE TIME MAP ================= -->
       <div class="hud-collapsible" id="panel-drive" hidden>
         <div class="metrics" id="metrics" hidden>
           <div class="metric-primary">
-            <span class="metric-label">1-Hour Drive Isochrone</span>
+            <span class="metric-label">1-Hour Drive Reach</span>
             <span class="metric-value" id="metric-total">—</span>
           </div>
           <div class="metric-grid">
             <div class="metric-cell">
-              <span class="cell-label">Dijkstra</span>
+              <span class="cell-label">Routing</span>
               <span class="cell-value" id="metric-solve">—</span>
             </div>
             <div class="metric-cell">
@@ -104,11 +335,11 @@
               <span class="cell-value" id="metric-contour">—</span>
             </div>
             <div class="metric-cell">
-              <span class="cell-label">Nodes Reached</span>
+              <span class="cell-label">Road Nodes</span>
               <span class="cell-value" id="metric-nodes">—</span>
             </div>
             <div class="metric-cell">
-              <span class="cell-label">Graph Size</span>
+              <span class="cell-label">Network</span>
               <span class="cell-value" id="metric-graph">—</span>
             </div>
           </div>
@@ -122,14 +353,14 @@
         </div>
 
         <div class="presets">
-          <span class="section-label">Quick Origins</span>
+          <span class="section-label">Quick cities</span>
           <div class="preset-buttons" id="preset-buttons"></div>
         </div>
 
-        <p class="hint">Tap anywhere in Denmark or drag the pin for live contours.</p>
+        <p class="hint">Tap anywhere in Denmark or drag the pin to see 15–60 min drive zones.</p>
       </div>
 
-      <!-- ================= MILESTONE 2: EMERGENCY ACCESS OPTIMIZER PANEL ================= -->
+      <!-- ================= SECONDARY TOOL: EMERGENCY ACCESS PLANNER ================= -->
       <div class="hud-collapsible" id="panel-optimizer" hidden>
         <div class="layer-pills" id="layer-pills"></div>
 
@@ -141,7 +372,7 @@
           <div class="progress-track">
             <div class="progress-fill" id="m2-coverage-bar" style="width: 0%"></div>
           </div>
-          <div class="coverage-meta" id="m2-coverage-meta">Computing multi-source baseline…</div>
+          <div class="coverage-meta" id="m2-coverage-meta">Computing baseline…</div>
         </div>
 
         <button type="button" class="opt-cta" id="m2-find-best">
@@ -156,7 +387,7 @@
           </div>
           <div class="impact-big">
             <span class="impact-num" id="m2-impact-newly">—</span>
-            <span class="impact-sub" id="m2-impact-newly-label">newly within SLA</span>
+            <span class="impact-sub" id="m2-impact-newly-label">newly within target</span>
           </div>
           <div class="metric-grid">
             <div class="metric-cell">
@@ -175,151 +406,16 @@
           <div class="ranked-list" id="m2-ranked-list"></div>
         </div>
 
-        <p class="hint">Tap anywhere in Denmark or drag the green pin to test a new facility.</p>
-      </div>
-
-      <!-- ================= OFFICIAL 2026 DANISH SCHOOLS FINDER ================= -->
-      <div class="hud-collapsible" id="panel-schools" hidden>
-        <div class="school-controls">
-          <div class="school-row">
-            <div class="seg-group" id="school-mode-group">
-              <button type="button" class="seg-btn" data-mode="walk">Walk</button>
-              <button type="button" class="seg-btn active" data-mode="bike">Bike</button>
-            </div>
-            <div class="seg-group" id="school-time-group">
-              <button type="button" class="seg-btn" data-min="5">5m</button>
-              <button type="button" class="seg-btn active" data-min="10">10m</button>
-              <button type="button" class="seg-btn" data-min="15">15m</button>
-            </div>
-          </div>
-
-          <div class="school-row">
-            <div class="seg-group" id="school-type-group">
-              <button type="button" class="seg-btn active" data-stype="all">All</button>
-              <button type="button" class="seg-btn" data-stype="public">Public</button>
-              <button type="button" class="seg-btn" data-stype="private">Private</button>
-            </div>
-            <div class="seg-group" id="school-rank-group">
-              <button type="button" class="seg-btn active" data-rank="gpa">GPA</button>
-              <button type="button" class="seg-btn" data-rank="ue">UE</button>
-            </div>
-          </div>
-
-          <div class="seg-group seg-four" id="school-tier-group">
-            <button type="button" class="seg-btn active" data-tier="top10">Top 10%</button>
-            <button type="button" class="seg-btn" data-tier="top25">Top 25%</button>
-            <button type="button" class="seg-btn" data-tier="gpa85">GPA ≥ 8.5</button>
-            <button type="button" class="seg-btn" data-tier="all">All</button>
-          </div>
-        </div>
-
-        <div class="school-summary-bar" id="school-zone-summary">
-          Computing official 2026 top-school catchments…
-        </div>
-
-        <div class="school-home-card" id="school-home-card">
-          <div class="school-home-head">
-            <span class="school-home-title" id="school-home-title">Reachable from Home Pin</span>
-            <span class="school-home-badge" id="school-home-badge">—</span>
-          </div>
-          <div class="school-list" id="school-list"></div>
-        </div>
-
-        <div class="presets">
-          <span class="section-label">Jump to Area</span>
-          <div class="preset-buttons" id="school-city-buttons"></div>
-        </div>
-
-        <p class="hint" id="school-source-hint">
-          Drag the cyan Home pin or tap the map. Gold zones = ≤10 min to a top school. Source: Børne- og Undervisningsministeriet / STIL &amp; CEPOS (2026).
-        </p>
-      </div>
-
-      <!-- ================= PERFECT SPOT FINDER (WORK SPREAD + HOUSES + SCHOOLS + INCOME + AVOID) ================= -->
-      <div class="hud-collapsible" id="panel-spot">
-        <div class="spot-legend-bar">
-          <span>Red · Avoid / Over Budget</span>
-          <span class="spot-grad-bar"></span>
-          <span>Green · Ideal Spot</span>
-        </div>
-
-        <div class="school-controls">
-          <div class="spot-slider-row">
-            <div class="spot-slider-head">
-              <span class="section-label">Max House Price</span>
-              <span class="spot-slider-val" id="spot-budget-val">6.0M DKK</span>
-            </div>
-            <input type="range" id="spot-budget-slider" min="2" max="15" step="0.5" value="6" />
-          </div>
-
-          <div class="school-row">
-            <div class="seg-group" id="spot-commute-group">
-              <button type="button" class="seg-btn" data-cmin="20">20m</button>
-              <button type="button" class="seg-btn" data-cmin="30">30m</button>
-              <button type="button" class="seg-btn active" data-cmin="45">45m</button>
-              <button type="button" class="seg-btn" data-cmin="60">60m</button>
-            </div>
-            <div class="seg-group" id="spot-schmode-group">
-              <button type="button" class="seg-btn" data-smode="walk">Walk 10m</button>
-              <button type="button" class="seg-btn active" data-smode="bike">Bike 10m</button>
-            </div>
-          </div>
-
-          <div class="school-row">
-            <div class="seg-group" id="spot-tier-group">
-              <button type="button" class="seg-btn" data-stier="top10">Top 10%</button>
-              <button type="button" class="seg-btn active" data-stier="top25">Top 25%</button>
-              <button type="button" class="seg-btn" data-stier="gpa85">≥8.5</button>
-            </div>
-            <div class="seg-group" id="spot-avoid-group">
-              <button type="button" class="seg-btn" data-akm="1.5">&gt;1.5km</button>
-              <button type="button" class="seg-btn active" data-akm="2.5">&gt;2.5km</button>
-              <button type="button" class="seg-btn" data-akm="4">&gt;4km</button>
-            </div>
-          </div>
-
-          <div class="spot-toggles">
-            <label class="mini-check">
-              <input type="checkbox" id="spot-toggle-prev" checked />
-              <span>+ Prevention list</span>
-            </label>
-            <label class="mini-check">
-              <input type="checkbox" id="spot-toggle-income" />
-              <span>Median salary map</span>
-            </label>
-            <label class="mini-check">
-              <input type="checkbox" id="spot-toggle-houses" checked />
-              <span>House offers</span>
-            </label>
-            <label class="mini-check">
-              <input type="checkbox" id="spot-toggle-avoid" checked />
-              <span>Avoid rings</span>
-            </label>
-          </div>
-        </div>
-
-        <div class="spot-summary-bar" id="spot-summary">
-          Computing Green ↔ Red spread from Work Pin…
-        </div>
-
-        <div class="school-home-card" id="spot-houses-card">
-          <div class="school-home-head">
-            <span class="school-home-title" id="spot-houses-title">Best Matching Houses</span>
-            <span class="school-home-badge" id="spot-houses-badge">—</span>
-          </div>
-          <div class="school-list" id="spot-houses-list"></div>
-        </div>
-
-        <div class="presets">
-          <span class="section-label">Work / Office Location</span>
-          <div class="preset-buttons" id="spot-work-buttons"></div>
-        </div>
-
-        <p class="hint">
-          Drag the purple <strong>Work</strong> pin or tap the map. Spreads outward from work: Green = short commute + top school ≤10m + under budget + far from list areas. Data: Danmarks Statistik 2025, STIL/CEPOS 2026, Boligsiden live, Ministry Dec 2025 list.
-        </p>
+        <p class="hint">Tap anywhere in Denmark or drag the green pin to test a new site.</p>
       </div>
     </aside>
+
+    <!-- Calm floating map legend (bottom-right desktop) -->
+    <div class="map-legend-pill desktop-only" id="map-legend-pill">
+      <span>Avoid / Over budget</span>
+      <span class="spot-grad-bar"></span>
+      <span>Great for families</span>
+    </div>
 
     <div class="probe-pill" id="probe-pill" hidden>
       <span class="probe-dot"></span>

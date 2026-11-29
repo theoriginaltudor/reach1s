@@ -15,6 +15,7 @@ import {
   FACILITY_LAYERS,
   SchoolReachEngine,
   LivabilityEngine,
+  parseGreenBin,
   type RoadGraph,
   type SnapResult,
   type IsochroneCollection,
@@ -34,6 +35,9 @@ import {
   type IncomeDataset,
   type AvoidAreasDataset,
   type HousesDataset,
+  type HomeTypeFilter,
+  type HomeSortBy,
+  type NeighborhoodSnapshot,
   type ScoredHouse,
 } from "../engine/index.ts";
 
@@ -46,6 +50,7 @@ export interface InitRequest {
   incomeUrl: string;
   avoidUrl: string;
   housesUrl: string;
+  greenUrl: string;
 }
 
 export interface QueryRequest {
@@ -116,12 +121,37 @@ export interface LivabilitySpreadRequest {
   workLon: number;
   maxCommuteMin: number;
   maxBudgetDkk: number;
+  homeType: HomeTypeFilter;
+  minRooms: number;
+  sortBy: HomeSortBy;
   schoolMode: SchoolTravelMode;
   schoolMaxMin: number;
   schoolType: SchoolTypeFilter;
   schoolTier: SchoolTierFilter;
   minAvoidKm: number;
   includePrevention: boolean;
+  savedIds?: string[];
+  trafficProfileId: TrafficProfileId;
+}
+
+export interface LivabilityInspectRequest {
+  type: "livability-inspect";
+  lat: number;
+  lon: number;
+  workLat: number;
+  workLon: number;
+  maxCommuteMin: number;
+  maxBudgetDkk: number;
+  homeType: HomeTypeFilter;
+  minRooms: number;
+  sortBy: HomeSortBy;
+  schoolMode: SchoolTravelMode;
+  schoolMaxMin: number;
+  schoolType: SchoolTypeFilter;
+  schoolTier: SchoolTierFilter;
+  minAvoidKm: number;
+  includePrevention: boolean;
+  savedIds?: string[];
   trafficProfileId: TrafficProfileId;
 }
 
@@ -139,6 +169,7 @@ export type WorkerRequest =
   | SchoolZonesRequest
   | SchoolHomeRequest
   | LivabilitySpreadRequest
+  | LivabilityInspectRequest
   | LivabilityStaticRequest;
 
 export interface ProgressResponse {
@@ -281,9 +312,15 @@ export interface LivabilitySpreadResponse {
   housesGeojson: GeoJSON.FeatureCollection;
   matchingHouseCount: number;
   dreamHouseCount: number;
+  relaxedNote: string | null;
   solveMs: number;
   rasterMs: number;
   totalMs: number;
+}
+
+export interface LivabilityInspectResponse {
+  type: "livability-inspect";
+  snapshot: NeighborhoodSnapshot | null;
 }
 
 export type WorkerResponse =
@@ -298,7 +335,8 @@ export type WorkerResponse =
   | SchoolZonesResponse
   | SchoolHomeResponse
   | LivabilityStaticResponse
-  | LivabilitySpreadResponse;
+  | LivabilitySpreadResponse
+  | LivabilityInspectResponse;
 
 let graph: RoadGraph | null = null;
 let solver: ReachSolver | null = null;
@@ -413,8 +451,8 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
   try {
     if (msg.type === "init") {
       const tFetch0 = performance.now();
-      // Fetch road graph (with progress) + M2 + schools + income + avoid lists + live house offers in parallel
-      const [graphBuf, popRes, facRes, schRes, incRes, avRes, hRes] = await Promise.all([
+      // Fetch road graph (with progress) + M2 + schools + income + avoid lists + live homes + green proximity in parallel
+      const [graphBuf, popRes, facRes, schRes, incRes, avRes, hRes, greenRes] = await Promise.all([
         fetchWithProgress(msg.graphUrl),
         fetch(msg.popUrl).then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => null),
         fetch(msg.facilitiesUrl).then((r) => (r.ok ? (r.json() as Promise<FacilitiesDataset>) : null)).catch(() => null),
@@ -422,6 +460,7 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
         fetch(msg.incomeUrl).then((r) => (r.ok ? (r.json() as Promise<IncomeDataset>) : null)).catch(() => null),
         fetch(msg.avoidUrl).then((r) => (r.ok ? (r.json() as Promise<AvoidAreasDataset>) : null)).catch(() => null),
         fetch(msg.housesUrl).then((r) => (r.ok ? (r.json() as Promise<HousesDataset>) : null)).catch(() => null),
+        fetch(msg.greenUrl).then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => null),
       ]);
       const fetchMs = performance.now() - tFetch0;
 
@@ -444,6 +483,7 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
       incomeData = incRes;
       avoidData = avRes;
       housesData = hRes;
+      const greenData = greenRes ? parseGreenBin(greenRes, graph.nodeCount) : null;
 
       let livabilityReady = false;
       if (schoolsData && housesData && avoidData) {
@@ -454,6 +494,8 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
           housesData.houses,
           avoidData.areas,
           incomeData,
+          facilities?.hospitals ?? [],
+          greenData,
         );
         livabilityReady = true;
       }
@@ -763,12 +805,16 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
         workLon: msg.workLon,
         maxCommuteMin: msg.maxCommuteMin,
         maxBudgetDkk: msg.maxBudgetDkk,
+        homeType: msg.homeType,
+        minRooms: msg.minRooms,
+        sortBy: msg.sortBy,
         schoolMode: msg.schoolMode,
         schoolMaxMin: msg.schoolMaxMin,
         schoolType: msg.schoolType,
         schoolTier: msg.schoolTier,
         minAvoidKm: msg.minAvoidKm,
         includePrevention: msg.includePrevention,
+        savedIds: msg.savedIds,
         edgeCost,
       });
       const out: LivabilitySpreadResponse = {
@@ -781,6 +827,7 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
         housesGeojson: res.housesGeojson,
         matchingHouseCount: res.matchingHouseCount,
         dreamHouseCount: res.dreamHouseCount,
+        relaxedNote: res.relaxedNote,
         solveMs: res.solveMs,
         rasterMs: res.rasterMs,
         totalMs: res.totalMs,
@@ -790,6 +837,33 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
       } else {
         self.postMessage(out);
       }
+      return;
+    }
+
+    if (msg.type === "livability-inspect") {
+      if (!livabilityEngine || !trafficModel) {
+        self.postMessage({ type: "livability-inspect", snapshot: null } satisfies LivabilityInspectResponse);
+        return;
+      }
+      const edgeCost = trafficModel.getEdgeCosts(msg.trafficProfileId);
+      const snapshot = livabilityEngine.inspectLocation(msg.lat, msg.lon, {
+        workLat: msg.workLat,
+        workLon: msg.workLon,
+        maxCommuteMin: msg.maxCommuteMin,
+        maxBudgetDkk: msg.maxBudgetDkk,
+        homeType: msg.homeType,
+        minRooms: msg.minRooms,
+        sortBy: msg.sortBy,
+        schoolMode: msg.schoolMode,
+        schoolMaxMin: msg.schoolMaxMin,
+        schoolType: msg.schoolType,
+        schoolTier: msg.schoolTier,
+        minAvoidKm: msg.minAvoidKm,
+        includePrevention: msg.includePrevention,
+        savedIds: msg.savedIds,
+        edgeCost,
+      });
+      self.postMessage({ type: "livability-inspect", snapshot } satisfies LivabilityInspectResponse);
       return;
     }
   } catch (err) {

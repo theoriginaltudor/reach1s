@@ -64,7 +64,13 @@ export {
 } from "./schools.ts";
 
 export {
+  RGRN_MAGIC,
+  parseGreenBin,
   LivabilityEngine,
+  type GreenProximityData,
+  type HomeTypeFilter,
+  type HomeSortBy,
+  type NeighborhoodSnapshot,
   type MunicipalityIncomeProps,
   type IncomeDataset,
   type AvoidCategory,

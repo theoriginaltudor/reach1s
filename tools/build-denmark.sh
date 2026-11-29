@@ -39,6 +39,16 @@ fi
 echo "[build-denmark] Extracting Milestone 2 facilities & population grid..."
 "$M2_BIN" "$PBF_PATH" "$BIN_PATH" "$FAC_PATH" "$POP_PATH"
 
+if [[ -f "$ROOT_DIR/tools/osm2green.cpp" ]]; then
+  GREEN_BIN="$ROOT_DIR/tools/osm2green"
+  if [[ ! -x "$GREEN_BIN" || "$ROOT_DIR/tools/osm2green.cpp" -nt "$GREEN_BIN" ]]; then
+    echo "[build-denmark] Compiling osm2green..."
+    clang++ -O3 -std=c++20 -pthread "$ROOT_DIR/tools/osm2green.cpp" -lz -o "$GREEN_BIN"
+  fi
+  echo "[build-denmark] Extracting playgrounds & green areas proximity grid..."
+  "$GREEN_BIN" "$PBF_PATH" "$BIN_PATH" "$DATA_DIR/denmark-green.bin"
+fi
+
 if [[ -f "$ROOT_DIR/tools/build-schools.py" ]]; then
   echo "[build-denmark] Building official 2026 ranked Denmark schools dataset..."
   python3 "$ROOT_DIR/tools/build-schools.py"

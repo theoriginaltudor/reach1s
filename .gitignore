@@ -9,5 +9,6 @@ data/*.pdf
 data/*.txt
 tools/osm2rch
 tools/osm2m2
+tools/osm2green
 .DS_Store
 *.log

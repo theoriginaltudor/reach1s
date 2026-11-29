@@ -321,14 +321,17 @@ def build_avoid_areas():
     print(f"[build-livability] Wrote {AVOID_OUT} ({core_n} core Udsatte/Parallelsamfund + {prev_n} Forebyggelsesområder)")
 
 
-def fetch_boligsiden_page(page: int, per_page: int = 500):
-    params = urllib.parse.urlencode({
-        "addressTypes": "villa,terraced house",
+def fetch_boligsiden_page(address_types: str, page: int, per_page: int = 500, extra: dict = None):
+    q = {
+        "addressTypes": address_types,
         "per_page": str(per_page),
         "page": str(page),
         "sortBy": "timeOnMarket",
         "sortAscending": "true",
-    })
+    }
+    if extra:
+        q.update(extra)
+    params = urllib.parse.urlencode(q)
     url = f"{BOLIGSIDEN_URL}?{params}"
     req = urllib.request.Request(url, headers={"User-Agent": "reach1s/1.0", "Accept": "application/json"})
     with urllib.request.urlopen(req, timeout=20) as r:
@@ -336,22 +339,29 @@ def fetch_boligsiden_page(page: int, per_page: int = 500):
 
 
 def build_houses_json():
-    print("[build-livability] Fetching live active houses (villas & terraced houses) from Boligsiden API...")
-    first = fetch_boligsiden_page(1, 500)
-    total_hits = int(first.get("totalHits", 0))
-    total_pages = min(20, math.ceil(total_hits / 500))  # Boligsiden API caps pagination at 10,000 results (20 pages)
-    print(f"[build-livability] Boligsiden reports {total_hits:,} active houses ({total_pages} pages)...")
+    print("[build-livability] Fetching live active houses & family apartments (≥75m²) from Boligsiden API...")
+    first_h = fetch_boligsiden_page("villa,terraced house", 1, 500)
+    total_h = int(first_h.get("totalHits", 0))
+    pages_h = min(20, math.ceil(total_h / 500))  # Boligsiden caps pagination at 10,000 per query
 
-    all_cases = list(first.get("cases", []))
-    if total_pages > 1:
+    first_a = fetch_boligsiden_page("condo", 1, 500, {"minHousingArea": "75"})
+    total_a = int(first_a.get("totalHits", 0))
+    pages_a = min(12, math.ceil(total_a / 500))  # Up to 6,000 freshest family-sized apartments (≥75m²)
+    print(f"[build-livability] Boligsiden reports {total_h:,} houses ({pages_h}p) + {total_a:,} family apts ≥75m² ({pages_a}p)...")
+
+    all_cases = list(first_h.get("cases", [])) + list(first_a.get("cases", []))
+    tasks = [("villa,terraced house", p, None) for p in range(2, pages_h + 1)]
+    tasks += [("condo", p, {"minHousingArea": "75"}) for p in range(2, pages_a + 1)]
+
+    if tasks:
         with concurrent.futures.ThreadPoolExecutor(max_workers=6) as ex:
-            futs = {ex.submit(fetch_boligsiden_page, p, 500): p for p in range(2, total_pages + 1)}
+            futs = {ex.submit(fetch_boligsiden_page, t, p, 500, ex_q): (t, p) for t, p, ex_q in tasks}
             for fut in concurrent.futures.as_completed(futs):
                 try:
                     data = fut.result()
                     all_cases.extend(data.get("cases", []))
                 except Exception as exc:
-                    print(f"  [warn] page {futs[fut]} failed: {exc}")
+                    print(f"  [warn] {futs[fut]} failed: {exc}")
 
     snapper = RchSnapper(GRAPH_PATH)
     seen = set()
@@ -383,8 +393,11 @@ def build_houses_json():
         full_addr = ", ".join(p for p in [road, city] if p)
         muni_code = str(int(muni["municipalityCode"])).zfill(3) if muni.get("municipalityCode") else ""
         m2 = int(round(c.get("housingArea") or 0))
+        if m2 < 50 or price < 500_000:
+            continue
         pm = int(round(c.get("perAreaPrice") or (price / m2 if m2 > 0 else 0)))
-        atype = 1 if (addr.get("addressType") or c.get("addressType")) == "terraced house" else 0
+        raw_t = addr.get("addressType") or c.get("addressType") or "villa"
+        atype = 2 if raw_t == "condo" else (1 if raw_t == "terraced house" else 0)
 
         records.append({
             "id": slug,
@@ -395,7 +408,7 @@ def build_houses_json():
             "r": int(c.get("numberOfRooms") or 0),
             "y": int(c.get("yearBuilt") or 0),
             "e": str(c.get("energyLabel") or "").upper(),
-            "t": atype,  # 0=Villa, 1=Terraced house
+            "t": atype,  # 0=Villa, 1=Townhouse, 2=Apartment
             "a": full_addr,
             "k": str(muni.get("name") or ""),
             "kc": muni_code,
@@ -405,14 +418,15 @@ def build_houses_json():
         })
 
     out = {
-        "source": "Boligsiden live active listings (villas & terraced houses)",
+        "source": "Boligsiden live active listings (houses, townhouses & family apartments ≥75m²)",
         "totalCount": len(records),
         "houses": records,
     }
     HOUSES_OUT.write_text(json.dumps(out, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     villas = sum(1 for r in records if r["t"] == 0)
     terraced = sum(1 for r in records if r["t"] == 1)
-    print(f"[build-livability] Wrote {HOUSES_OUT} ({len(records):,} houses: {villas:,} villas, {terraced:,} terraced, {HOUSES_OUT.stat().st_size/(1024*1024):.2f} MB)")
+    apts = sum(1 for r in records if r["t"] == 2)
+    print(f"[build-livability] Wrote {HOUSES_OUT} ({len(records):,} homes: {villas:,} houses, {terraced:,} townhouses, {apts:,} apts, {HOUSES_OUT.stat().st_size/(1024*1024):.2f} MB)")
 
 
 def main():

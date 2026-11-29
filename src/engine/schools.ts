@@ -316,36 +316,102 @@ export class SchoolReachEngine {
   }
 
   /**
-   * Compute a dense Float32Array of minimum walk/bike time (in seconds) from any qualifying top school
-   * to every node in the road graph (1e9 if > maxTimeSec). Used by LivabilityEngine.
+   * Compute dense per-node minimum walk/bike time (seconds) AND exact originating qualifying school index
+   * from any qualifying top school to every road node (time = 1e9, schoolIdx = -1 if > maxTimeSec).
+   * Guarantees 100% consistent school name, GPA, and exact road-network travel time.
    */
-  computeNodeSchoolTimeField(
+  computeNodeSchoolField(
     schools: readonly SchoolRecord[],
     filter: SchoolFilterOptions,
     travelMode: SchoolTravelMode,
     maxTimeSec: number,
-  ): Float32Array {
+  ): { timeSec: Float32Array; schoolIdx: Int32Array; qualifying: SchoolRecord[] } {
     this.ensureBuilt();
+    const graph = this.activeGraph!;
     const { qualifying } = filterSchools(schools, filter);
     const { edgeCost, blockedEdges } = this.getModeParams(travelMode);
-    const sources: SourceSeed[] = qualifying.map((s) => ({ node: s.u }));
-    const reach = this.zoneSolver!.solve(sources, {
-      maxTimeSec,
-      edgeCost,
-      blockedEdges,
-    });
-    // Invalidate cachedZone since we reused zoneSolver
-    this.cachedZone = null;
 
-    const out = new Float32Array(this.carGraph.nodeCount);
-    out.fill(1e9);
-    const invScale = 1 / reach.costUnitScale;
-    const { settledCount, settledNodes, dist } = reach;
-    for (let i = 0; i < settledCount; i++) {
-      const u = settledNodes[i];
-      out[u] = dist[u] * invScale;
+    const n = graph.nodeCount;
+    const scale = graph.costUnitScale;
+    const maxCost = Math.max(1, Math.round(maxTimeSec * scale));
+    const timeSec = new Float32Array(n);
+    const schoolIdx = new Int32Array(n);
+    timeSec.fill(1e9);
+    schoolIdx.fill(-1);
+
+    if (qualifying.length === 0) {
+      return { timeSec, schoolIdx, qualifying };
     }
-    return out;
+
+    // Compact Dial's multi-source Dijkstra propagating exact source school index
+    // (tie-break equal distance toward higher-ranked qualifying school since qualifying is already sorted!)
+    const dist = new Uint32Array(n);
+    dist.fill(0xffffffff);
+    const bucketHead = new Int32Array(maxCost + 2);
+    bucketHead.fill(-1);
+    const prev = new Int32Array(n);
+    const next = new Int32Array(n);
+    const { headOffsets, edgeTarget } = graph;
+
+    let queued = 0;
+    for (let i = 0; i < qualifying.length; i++) {
+      const u = qualifying[i].u;
+      if (dist[u] === 0) continue; // Keep higher-ranked school at same node
+      dist[u] = 0;
+      schoolIdx[u] = i;
+      const h = bucketHead[0];
+      prev[u] = -1;
+      next[u] = h;
+      if (h !== -1) prev[h] = u;
+      bucketHead[0] = u;
+      queued++;
+    }
+
+    const invScale = 1 / scale;
+    for (let b = 0; b <= maxCost && queued > 0; b++) {
+      let u = bucketHead[b];
+      if (u === -1) continue;
+      bucketHead[b] = -1;
+      while (u !== -1) {
+        const nextU = next[u];
+        queued--;
+        timeSec[u] = b * invScale;
+        const srcIdx = schoolIdx[u];
+
+        const s = headOffsets[u];
+        const e = headOffsets[u + 1];
+        for (let ei = s; ei < e; ei++) {
+          if (blockedEdges && blockedEdges[ei] !== 0) continue;
+          const v = edgeTarget[ei];
+          const nd = b + edgeCost[ei];
+          if (nd > maxCost) continue;
+          const oldD = dist[v];
+          if (nd < oldD) {
+            if (oldD !== 0xffffffff) {
+              const p = prev[v];
+              const nx = next[v];
+              if (p !== -1) next[p] = nx;
+              else bucketHead[oldD] = nx;
+              if (nx !== -1) prev[nx] = p;
+              queued--;
+            }
+            dist[v] = nd;
+            schoolIdx[v] = srcIdx;
+            const h = bucketHead[nd];
+            prev[v] = -1;
+            next[v] = h;
+            if (h !== -1) prev[h] = v;
+            bucketHead[nd] = v;
+            queued++;
+          } else if (nd === oldD && srcIdx < schoolIdx[v]) {
+            schoolIdx[v] = srcIdx;
+          }
+        }
+        u = nextU;
+      }
+    }
+
+    return { timeSec, schoolIdx, qualifying };
   }
 
   /**
