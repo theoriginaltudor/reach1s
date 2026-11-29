@@ -2,38 +2,40 @@
 //  - Milestone 1: RCH1 binary graph, historical traffic profiles, single-origin isochrones, hover probe
 //  - Milestone 2: Multi-source facility baseline, early-stopping candidate delta, national site optimizer
 
+import { parseRchGraph, snapToNearestNode, type RoadGraph, type SnapResult } from "../engine/format.ts";
+import { ReachSolver } from "../engine/solver.ts";
+import { buildIsochroneContours, type IsochroneCollection } from "../engine/contour.ts";
+import { HistoricalTrafficModel, type TrafficProfileId } from "../engine/traffic.ts";
 import {
-  parseRchGraph,
-  snapToNearestNode,
-  ReachSolver,
-  buildIsochroneContours,
-  HistoricalTrafficModel,
+  FACILITY_LAYERS,
   parsePopulationBin,
   computeBaselineAccess,
   evaluateCandidateSite,
   findOptimalSites,
-  FACILITY_LAYERS,
-  SchoolReachEngine,
-  LivabilityEngine,
-  parseGreenBin,
-  parseTransitBin,
-  TransitEngine,
-  type RoadGraph,
-  type SnapResult,
-  type IsochroneCollection,
-  type TrafficProfileId,
   type FacilitiesDataset,
   type FacilityLayerId,
   type BaselineResult,
   type BaselineStats,
   type CandidateImpact,
   type RankedSite,
+} from "../engine/optimizer.ts";
+import {
+  SchoolReachEngine,
   type SchoolsDataset,
   type SchoolTravelMode,
   type SchoolTypeFilter,
   type SchoolRankMetric,
   type SchoolTierFilter,
   type ReachableSchool,
+} from "../engine/schools.ts";
+import {
+  parseTransitBin,
+  TransitEngine,
+  type CommuteMode,
+} from "../engine/transit.ts";
+import {
+  LivabilityEngine,
+  parseGreenBin,
   type IncomeDataset,
   type AvoidAreasDataset,
   type HousesDataset,
@@ -41,8 +43,7 @@ import {
   type HomeSortBy,
   type NeighborhoodSnapshot,
   type ScoredHouse,
-  type CommuteMode,
-} from "../engine/index.ts";
+} from "../engine/livability.ts";
 
 export interface InitRequest {
   type: "init";

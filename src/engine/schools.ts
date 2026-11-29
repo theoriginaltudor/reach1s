@@ -123,14 +123,12 @@ function hasEdge(
 function buildActiveMobilityGraph(carGraph: RoadGraph): {
   graph: RoadGraph;
   bikeCost: Uint16Array;
-  bikeBlocked: Uint8Array;
   walkCost: Uint16Array;
   walkBlocked: Uint8Array;
 } {
   const n = carGraph.nodeCount;
   const { nodeLat, nodeLon, headOffsets, edgeTarget, edgeClass } = carGraph;
 
-  // Pass 1: count outgoing degree per node including missing reverse edges for rc >= 3
   const deg = new Uint32Array(n);
   let totalEdges = 0;
   for (let u = 0; u < n; u++) {
@@ -138,7 +136,7 @@ function buildActiveMobilityGraph(carGraph: RoadGraph): {
     const e = headOffsets[u + 1];
     for (let idx = s; idx < e; idx++) {
       const rc = edgeClass[idx];
-      if (rc <= 2) continue; // Never allow motorways for walk or bike
+      if (rc <= 2) continue;
       const v = edgeTarget[idx];
       deg[u]++;
       totalEdges++;
@@ -157,12 +155,10 @@ function buildActiveMobilityGraph(carGraph: RoadGraph): {
   const newTarget = new Uint32Array(totalEdges);
   const newClass = new Uint8Array(totalEdges);
   const bikeCost = new Uint16Array(totalEdges);
-  const bikeBlocked = new Uint8Array(totalEdges); // all 0 since motorways excluded
   const walkCost = new Uint16Array(totalEdges);
   const walkBlocked = new Uint8Array(totalEdges);
   const cursor = new Uint32Array(newHead.subarray(0, n));
 
-  // Pass 2: fill forward + missing reverse edges with exact symmetric walk/bike costs
   for (let u = 0; u < n; u++) {
     const latU = nodeLat[u];
     const lonU = nodeLon[u];
@@ -209,10 +205,10 @@ function buildActiveMobilityGraph(carGraph: RoadGraph): {
     edgeClass: newClass,
   };
 
-  return { graph, bikeCost, bikeBlocked, walkCost, walkBlocked };
+  return { graph, bikeCost, walkCost, walkBlocked };
 }
 
-export function filterSchools(
+function filterSchools(
   schools: readonly SchoolRecord[],
   filter: SchoolFilterOptions,
 ): { allTyped: SchoolRecord[]; qualifying: SchoolRecord[]; tierSummary: string } {

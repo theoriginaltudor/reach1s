@@ -8,8 +8,8 @@ import type { RoadGraph } from "./format.ts";
 import type { ReachSolver } from "./solver.ts";
 import { buildIsochroneContours, type IsochroneCollection } from "./contour.ts";
 
-export const RPOP_MAGIC = 0x504f5052; // "RPOP" little-endian
-export const RPOP_VERSION = 1;
+const RPOP_MAGIC = 0x504f5052;
+const RPOP_VERSION = 1;
 
 export type FacilityLayerId = "hospitals" | "fire_stations" | "ambulances" | "aeds";
 

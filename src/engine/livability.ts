@@ -24,7 +24,7 @@ import {
   type TransitReliabilityTier,
 } from "./transit.ts";
 
-export const RGRN_MAGIC = 0x4e524752; // "RGRN"
+const RGRN_MAGIC = 0x4e524752;
 
 export interface GreenProximityData {
   /** Distance to nearest OSM playground in 10m units (0..255 => 0..2550m) per RCH1 node */

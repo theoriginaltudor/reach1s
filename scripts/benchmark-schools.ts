@@ -1,11 +1,11 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { parseRchGraph } from "../src/engine/format.ts";
 import {
-  parseRchGraph,
   SchoolReachEngine,
   type SchoolsDataset,
   type SchoolFilterOptions,
-} from "../src/engine/index.ts";
+} from "../src/engine/schools.ts";
 
 const binBuf = readFileSync(resolve("data/denmark-car.bin"));
 const graph = parseRchGraph(

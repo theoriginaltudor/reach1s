@@ -1,7 +1,7 @@
 // format.ts - Zero-copy RCH1 binary CSR road graph loader & O(1) spatial grid snapping
 
-export const RCH_MAGIC = 0x31484352; // "RCH1" little-endian
-export const RCH_VERSION = 1;
+const RCH_MAGIC = 0x31484352;
+const RCH_VERSION = 1;
 
 export interface RoadGraph {
   readonly nodeCount: number;

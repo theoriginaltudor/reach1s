@@ -9,7 +9,7 @@ import { snapToNearestNode, type RoadGraph } from "./format.ts";
 import { ReachSolver, type ReachResult, type SourceSeed } from "./solver.ts";
 import type { SchoolReachEngine } from "./schools.ts";
 
-export const RTRN_MAGIC = 0x4e525452; // "RTRN"
+const RTRN_MAGIC = 0x4e525452;
 
 export type CommuteMode = "car" | "transit" | "bike_transit";
 export type TransitReliabilityTier = 0 | 1 | 2 | 3; // 0=n/a, 1=Delays common, 2=Usually on time, 3=Reliable

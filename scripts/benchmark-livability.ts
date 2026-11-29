@@ -1,19 +1,17 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { parseRchGraph } from "../src/engine/format.ts";
+import { HistoricalTrafficModel } from "../src/engine/traffic.ts";
+import { SchoolReachEngine, type SchoolsDataset } from "../src/engine/schools.ts";
+import { parseTransitBin, TransitEngine } from "../src/engine/transit.ts";
+import type { FacilitiesDataset } from "../src/engine/optimizer.ts";
 import {
-  parseRchGraph,
   parseGreenBin,
-  parseTransitBin,
-  TransitEngine,
-  HistoricalTrafficModel,
-  SchoolReachEngine,
   LivabilityEngine,
-  type SchoolsDataset,
   type HousesDataset,
   type AvoidAreasDataset,
   type IncomeDataset,
-  type FacilitiesDataset,
-} from "../src/engine/index.ts";
+} from "../src/engine/livability.ts";
 
 const binBuf = readFileSync(resolve("data/denmark-car.bin"));
 const graph = parseRchGraph(
