@@ -60,6 +60,7 @@ const SCHOOL_AREAS = [
 // Instant zero-network Danish work hub & city search directory
 const DANISH_WORK_HUBS: readonly [string, number, number][] = [
   ["Copenhagen Center", 55.6761, 12.5683],
+  ["Islands Brygge (Deloitte / SimCorp / HK / Pension)", 55.6677, 12.5838],
   ["Ørestad / Field's", 55.6295, 12.579],
   ["Nordhavn / Østerbro", 55.7082, 12.596],
   ["Kalvebod / Vesterbro", 55.6645, 12.563],
