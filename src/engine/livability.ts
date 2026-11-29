@@ -7,7 +7,14 @@
 //  5) Emergency Medical Access (multi-source drive time to nearest of 97 Danish hospitals)
 //  6) Watch-List Avoidance (Dec 2025 official lists) & 2025 Danmarks Statistik Median Income
 
-import { snapToNearestNode, type RoadGraph, type SnapResult } from "./format.ts";
+import {
+  approxDistKm,
+  KM_PER_DEG_LAT,
+  METERS_PER_DEG_LAT,
+  snapToNearestNode,
+  type RoadGraph,
+  type SnapResult,
+} from "./format.ts";
 import { ReachSolver, type ReachResult } from "./solver.ts";
 import { buildIsochroneContours, type IsochroneCollection } from "./contour.ts";
 import type { FacilityPoint } from "./optimizer.ts";
@@ -212,13 +219,7 @@ export interface LivabilityResult {
 }
 
 const INF = 1e9;
-const METERS_PER_DEG_LAT = 111_320;
-const WALK_M_PER_MIN = 80; // ~4.8 km/h family walking pace
-
-function distKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
-  const cosLat = Math.cos(((lat1 + lat2) * 0.5 * Math.PI) / 180);
-  return Math.hypot((lat2 - lat1) * 111.32, (lon2 - lon1) * 111.32 * cosLat);
-}
+const WALK_M_PER_MIN = 80;
 
 function scoreToRgba(s: number, edgeFade: number): [number, number, number, number] {
   const c = Math.max(0, Math.min(1, s));
@@ -298,7 +299,7 @@ export class LivabilityEngine {
   private cachedHospitalField: {
     edgeCostRef: Uint16Array;
     timeSec: Float32Array;
-    hospIdx: Int16Array;
+    hospIdx: Int32Array;
   } | null = null;
   private lastSpreadReach: ReachResult | null = null;
   private lastSpreadRelTier: Uint8Array | null = null;
@@ -337,7 +338,7 @@ export class LivabilityEngine {
       }
     }
     for (const [name, lat, lon] of SUPPLEMENTAL_DANISH_ERS) {
-      const nearExisting = erCoords.some(([la, lo]) => distKm(lat, lon, la, lo) < 2.0);
+      const nearExisting = erCoords.some(([la, lo]) => approxDistKm(lat, lon, la, lo) < 2.0);
       if (nearExisting) continue;
       const snapped = snapToNearestNode(graph, lat, lon, 3000);
       if (snapped) {
@@ -378,92 +379,19 @@ export class LivabilityEngine {
     return this.cachedSchoolField;
   }
 
-  /**
-   * Multi-source drive time + exact nearest hospital index for real Danish acute somatic ER hospitals.
-   * Cached per traffic profile (~12 ms once, 0 ms on subsequent drags).
-   */
-  private getHospitalField(edgeCost: Uint16Array): { timeSec: Float32Array; hospIdx: Int16Array } {
+  private getHospitalField(edgeCost: Uint16Array): { timeSec: Float32Array; hospIdx: Int32Array } {
     if (this.cachedHospitalField && this.cachedHospitalField.edgeCostRef === edgeCost) {
       return {
         timeSec: this.cachedHospitalField.timeSec,
         hospIdx: this.cachedHospitalField.hospIdx,
       };
     }
-    const n = this.graph.nodeCount;
-    const scale = this.graph.costUnitScale;
-    const maxCost = Math.round(2100 * scale); // 35 min cap
-    const timeSec = new Float32Array(n);
-    const hospIdx = new Int16Array(n);
-    timeSec.fill(INF);
-    hospIdx.fill(-1);
-
-    if (this.acuteHospitals.length > 0) {
-      const dist = new Uint32Array(n);
-      dist.fill(0xffffffff);
-      const bucketHead = new Int32Array(maxCost + 2);
-      bucketHead.fill(-1);
-      const prev = new Int32Array(n);
-      const next = new Int32Array(n);
-      const { headOffsets, edgeTarget } = this.graph;
-
-      let queued = 0;
-      for (let i = 0; i < this.acuteHospitals.length; i++) {
-        const u = this.acuteHospitals[i].u;
-        if (dist[u] === 0) continue;
-        dist[u] = 0;
-        hospIdx[u] = i;
-        const h = bucketHead[0];
-        prev[u] = -1;
-        next[u] = h;
-        if (h !== -1) prev[h] = u;
-        bucketHead[0] = u;
-        queued++;
-      }
-
-      const invScale = 1 / scale;
-      for (let b = 0; b <= maxCost && queued > 0; b++) {
-        let u = bucketHead[b];
-        if (u === -1) continue;
-        bucketHead[b] = -1;
-        while (u !== -1) {
-          const nextU = next[u];
-          queued--;
-          timeSec[u] = b * invScale;
-          const srcH = hospIdx[u];
-
-          const s = headOffsets[u];
-          const e = headOffsets[u + 1];
-          for (let ei = s; ei < e; ei++) {
-            const v = edgeTarget[ei];
-            const nd = b + edgeCost[ei];
-            if (nd > maxCost) continue;
-            const oldD = dist[v];
-            if (nd < oldD) {
-              if (oldD !== 0xffffffff) {
-                const p = prev[v];
-                const nx = next[v];
-                if (p !== -1) next[p] = nx;
-                else bucketHead[oldD] = nx;
-                if (nx !== -1) prev[nx] = p;
-                queued--;
-              }
-              dist[v] = nd;
-              hospIdx[v] = srcH;
-              const h = bucketHead[nd];
-              prev[v] = -1;
-              next[v] = h;
-              if (h !== -1) prev[h] = v;
-              bucketHead[nd] = v;
-              queued++;
-            }
-          }
-          u = nextU;
-        }
-      }
-    }
-
-    this.cachedHospitalField = { edgeCostRef: edgeCost, timeSec, hospIdx };
-    return { timeSec, hospIdx };
+    const { timeSec, sourceIdx } = this.workSolver.solveNearestSource(
+      this.acuteHospitals.map((h) => h.u),
+      { maxTimeSec: 2100, edgeCost },
+    );
+    this.cachedHospitalField = { edgeCostRef: edgeCost, timeSec, hospIdx: sourceIdx };
+    return { timeSec, hospIdx: sourceIdx };
   }
 
   private getActiveAvoidAreas(includePrevention: boolean): AvoidArea[] {
@@ -480,7 +408,7 @@ export class LivabilityEngine {
     let bestName = "";
     for (let i = 0; i < activeAvoid.length; i++) {
       const a = activeAvoid[i];
-      const d = distKm(lat, lon, a.lat, a.lon);
+      const d = approxDistKm(lat, lon, a.lat, a.lon);
       if (d < bestKm) {
         bestKm = d;
         bestName = `${a.n} (${a.k})`;
@@ -495,7 +423,7 @@ export class LivabilityEngine {
     let bestVal = 320_000;
     for (let i = 0; i < this.incomeList.length; i++) {
       const m = this.incomeList[i];
-      const d = distKm(lat, lon, m.lat, m.lon);
+      const d = approxDistKm(lat, lon, m.lat, m.lon);
       if (d < bestD) {
         bestD = d;
         bestVal = m.medDisp;
@@ -897,7 +825,7 @@ export class LivabilityEngine {
 
     for (let y = 0; y < rows; y++) {
       const lat = minLat + y * dLat;
-      const cosRow = Math.cos((lat * Math.PI) / 180) * 111.32;
+      const cosRow = Math.cos((lat * Math.PI) / 180) * KM_PER_DEG_LAT;
       const imgRow = rows - 1 - y;
       const iy = Math.min(incH - 1, Math.floor((y / rows) * incH));
 
@@ -942,7 +870,7 @@ export class LivabilityEngine {
         // 6. Watch-list distance & local median income
         let minAvSq = 999_999;
         for (let k = 0; k < avLat.length; k++) {
-          const dy = (avLat[k] - lat) * 111.32;
+          const dy = (avLat[k] - lat) * KM_PER_DEG_LAT;
           const dx = (avLon[k] - lon) * cosRow;
           const d2 = dx * dx + dy * dy;
           if (d2 < minAvSq) minAvSq = d2;
@@ -1327,7 +1255,7 @@ export class LivabilityEngine {
       if (h.p < 500_000 || h.m2 < 50) continue;
       if (!this.matchesHomeType(h.t, query.homeType)) continue;
       if (query.minRooms > 0 && h.r < query.minRooms) continue;
-      if (distKm(lat, lon, h.lat, h.lon) <= 2.2) {
+      if (approxDistKm(lat, lon, h.lat, h.lon) <= 2.2) {
         localPrices.push(h.p);
       }
     }
@@ -1340,7 +1268,7 @@ export class LivabilityEngine {
     let bestMuniD = Infinity;
     for (let i = 0; i < this.incomeList.length; i++) {
       const m = this.incomeList[i];
-      const d = distKm(lat, lon, m.lat, m.lon);
+      const d = approxDistKm(lat, lon, m.lat, m.lon);
       if (d < bestMuniD) {
         bestMuniD = d;
         muni = m;

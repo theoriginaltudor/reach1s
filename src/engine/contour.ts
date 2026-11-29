@@ -1,7 +1,7 @@
 // contour.ts - Fast 2D scalar-field splatting + Chamfer off-road propagation + Marching Squares
 // Generates clean, hole-preserving GeoJSON MultiPolygon isochrones in ~10-25ms.
 
-import type { RoadGraph } from "./format.ts";
+import { EDGE_FLAG_FERRY, METERS_PER_DEG_LAT, type RoadGraph } from "./format.ts";
 import type { ReachResult } from "./solver.ts";
 
 export interface IsochroneOptions {
@@ -46,7 +46,6 @@ export interface IsochroneCollection {
 }
 
 const INF = 1e9;
-const METERS_PER_DEG_LAT = 111_320;
 
 // Reusable scratch buffers for zero-GC contouring in the worker
 let scratchTimeGrid = new Float32Array(0);
@@ -183,7 +182,7 @@ export function buildIsochroneContours(
     const eStart = headOffsets[u];
     const eEnd = headOffsets[u + 1];
     for (let e = eStart; e < eEnd; e++) {
-      if ((edgeClass[e] & 16) !== 0) continue;
+      if ((edgeClass[e] & EDGE_FLAG_FERRY) !== 0) continue;
       const v = edgeTarget[e];
       if (visitedGen[v] !== generation) continue;
       const dv = dist[v];

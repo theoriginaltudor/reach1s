@@ -48,7 +48,19 @@ export interface ReachResult {
   elapsedMs: number;
 }
 
+export interface NearestSourceOptions {
+  maxTimeSec: number;
+  edgeCost?: Uint16Array;
+  blockedEdges?: Uint8Array;
+}
+
+export interface NearestSourceField {
+  timeSec: Float32Array;
+  sourceIdx: Int32Array;
+}
+
 const INF = 0xffffffff;
+const UNREACHED_SEC = 1e9;
 const MAX_DIAL_BUCKETS = 72_001; // Up to 7200.0 seconds (2 hours) at 0.1s resolution
 
 export class ReachSolver {
@@ -149,6 +161,107 @@ export class ReachSolver {
       out[i] = vgen[i] === gen ? dist[i] : INF;
     }
     return out;
+  }
+
+  /**
+   * Compute dense per-node travel time (seconds) and originating source index across all nodes
+   * within maxTimeSec. Equal-distance ties break toward the lower index in sourceNodes.
+   * Reuses Dial's queue scratch buffers without disturbing the last solve() distance field.
+   */
+  solveNearestSource(
+    sourceNodes: readonly number[],
+    options: NearestSourceOptions,
+  ): NearestSourceField {
+    const n = this.graph.nodeCount;
+    const scale = this.graph.costUnitScale;
+    const maxCost = Math.max(1, Math.round(options.maxTimeSec * scale));
+    if (maxCost >= MAX_DIAL_BUCKETS) {
+      throw new Error(`solveNearestSource maxTimeSec (${options.maxTimeSec}s) exceeds Dial bucket limit`);
+    }
+
+    const timeSec = new Float32Array(n);
+    const sourceIdx = new Int32Array(n);
+    timeSec.fill(UNREACHED_SEC);
+    sourceIdx.fill(-1);
+
+    if (sourceNodes.length === 0) {
+      return { timeSec, sourceIdx };
+    }
+
+    const edgeCost = options.edgeCost ?? this.graph.edgeCost;
+    const blockedEdges = options.blockedEdges;
+    const { headOffsets, edgeTarget } = this.graph;
+    const bucketHead = this.bucketHead;
+    const prev = this.prevNode;
+    const next = this.nextNode;
+    const dist = new Uint32Array(n);
+    dist.fill(INF);
+
+    let queued = 0;
+    let maxTouchedBucket = 0;
+    for (let i = 0; i < sourceNodes.length; i++) {
+      const u = sourceNodes[i];
+      if (dist[u] === 0) continue;
+      dist[u] = 0;
+      sourceIdx[u] = i;
+      const h = bucketHead[0];
+      prev[u] = -1;
+      next[u] = h;
+      if (h !== -1) prev[h] = u;
+      bucketHead[0] = u;
+      queued++;
+    }
+
+    const invScale = 1 / scale;
+    for (let b = 0; b <= maxCost && queued > 0; b++) {
+      let u = bucketHead[b];
+      if (u === -1) continue;
+      bucketHead[b] = -1;
+      while (u !== -1) {
+        const nextU = next[u];
+        queued--;
+        timeSec[u] = b * invScale;
+        const srcIdx = sourceIdx[u];
+
+        const s = headOffsets[u];
+        const e = headOffsets[u + 1];
+        for (let ei = s; ei < e; ei++) {
+          if (blockedEdges && blockedEdges[ei] !== 0) continue;
+          const v = edgeTarget[ei];
+          const nd = b + edgeCost[ei];
+          if (nd > maxCost) continue;
+          const oldD = dist[v];
+          if (nd < oldD) {
+            if (oldD !== INF) {
+              const p = prev[v];
+              const nx = next[v];
+              if (p !== -1) next[p] = nx;
+              else bucketHead[oldD] = nx;
+              if (nx !== -1) prev[nx] = p;
+              queued--;
+            }
+            dist[v] = nd;
+            sourceIdx[v] = srcIdx;
+            const h = bucketHead[nd];
+            prev[v] = -1;
+            next[v] = h;
+            if (h !== -1) prev[h] = v;
+            bucketHead[nd] = v;
+            queued++;
+            if (nd > maxTouchedBucket) maxTouchedBucket = nd;
+          } else if (nd === oldD && srcIdx < sourceIdx[v]) {
+            sourceIdx[v] = srcIdx;
+          }
+        }
+        u = nextU;
+      }
+    }
+
+    if (queued > 0) {
+      bucketHead.fill(-1, 0, maxTouchedBucket + 1);
+    }
+
+    return { timeSec, sourceIdx };
   }
 
   private solveDial(

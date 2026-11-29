@@ -4,7 +4,7 @@
 //  2) Early-stopping delta Dijkstra (~2-6ms) for real-time candidate facility impact
 //  3) One-click national "Find Best Site" optimizer scanning top underserved hotspots (~150ms)
 
-import type { RoadGraph } from "./format.ts";
+import { approxDistKm, type RoadGraph } from "./format.ts";
 import type { ReachSolver } from "./solver.ts";
 import { buildIsochroneContours, type IsochroneCollection } from "./contour.ts";
 
@@ -162,7 +162,6 @@ export interface OptimizationResult {
 }
 
 const INF = 0xffffffff;
-const KM_PER_DEG_LAT = 111.32;
 
 export function parsePopulationBin(buffer: ArrayBuffer, expectedNodeCount: number): Float32Array {
   if (buffer.byteLength < 16) {
@@ -382,13 +381,6 @@ export function evaluateCandidateSite(
     contourMs: gainGeojson ? gainGeojson.meta.contourMs : 0,
     gainGeojson,
   };
-}
-
-function approxDistKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
-  const cosLat = Math.cos(((lat1 + lat2) * 0.5 * Math.PI) / 180);
-  const dy = (lat2 - lat1) * KM_PER_DEG_LAT;
-  const dx = (lon2 - lon1) * KM_PER_DEG_LAT * cosLat;
-  return Math.hypot(dx, dy);
 }
 
 /**

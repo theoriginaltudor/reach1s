@@ -3,6 +3,16 @@
 const RCH_MAGIC = 0x31484352;
 const RCH_VERSION = 1;
 
+export const EDGE_FLAG_FERRY = 1 << 4;
+export const EDGE_CLASS_MASK = 0x0f;
+export const METERS_PER_DEG_LAT = 111_320;
+export const KM_PER_DEG_LAT = 111.32;
+
+export function approxDistKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const cosLat = Math.cos(((lat1 + lat2) * 0.5 * Math.PI) / 180);
+  return Math.hypot((lat2 - lat1) * KM_PER_DEG_LAT, (lon2 - lon1) * KM_PER_DEG_LAT * cosLat);
+}
+
 export interface RoadGraph {
   readonly nodeCount: number;
   readonly edgeCount: number;
@@ -97,8 +107,6 @@ export function parseRchGraph(buffer: ArrayBuffer): RoadGraph {
     cellOffsets,
   };
 }
-
-const METERS_PER_DEG_LAT = 111_320;
 
 /**
  * Snap a geographic coordinate (lat, lon) to the nearest road graph node
