@@ -126,6 +126,12 @@
             <button type="button" class="seg-btn" data-htype="apartment">Apartments</button>
           </div>
 
+          <!-- 3b. Rudolf Steiner school toggle (bypasses exam rankings/Top 25%) -->
+          <label class="mini-check steiner-toggle">
+            <input type="checkbox" id="spot-steiner-toggle" />
+            <span>Rudolf Steiner schools only</span>
+          </label>
+
           <!-- 4. Progressive Disclosure Drawer Toggle (All fine-grained knobs hidden here by default) -->
           <button
             type="button"
@@ -178,7 +184,7 @@
               </div>
             </div>
 
-            <div class="drawer-field">
+            <div class="drawer-field" id="spot-tier-field">
               <span class="field-label">School exam ranking</span>
               <div class="seg-group" id="spot-tier-group">
                 <button type="button" class="seg-btn" data-stier="top10">Top 10%</button>
@@ -187,7 +193,7 @@
               </div>
             </div>
 
-            <div class="drawer-field">
+            <div class="drawer-field" id="spot-schtype-field">
               <span class="field-label">School type</span>
               <div class="seg-group" id="spot-schtype-group">
                 <button type="button" class="seg-btn active" data-stype="all">All</button>

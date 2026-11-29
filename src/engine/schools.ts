@@ -18,6 +18,8 @@ export interface SchoolRecord {
   n: string;
   /** 0 = Public (Folkeskole), 1 = Private / Friskole */
   t: 0 | 1;
+  /** 1 = Official Rudolf Steiner / Waldorf school (exam-free / prøvefri) */
+  st?: 1;
   /** Municipality (Kommune) */
   k: string;
   /** Official street address from STIL Institutionsregisteret */
@@ -50,6 +52,7 @@ export interface SchoolFilterOptions {
   schoolType: SchoolTypeFilter;
   rankBy: SchoolRankMetric;
   tier: SchoolTierFilter;
+  steinerOnly?: boolean;
 }
 
 export interface ReachableSchool {
@@ -211,7 +214,17 @@ function filterSchools(
   schools: readonly SchoolRecord[],
   filter: SchoolFilterOptions,
 ): { allTyped: SchoolRecord[]; qualifying: SchoolRecord[]; tierSummary: string } {
+  if (filter.steinerOnly) {
+    const steiner = schools.filter((s) => s.st === 1);
+    return {
+      allTyped: steiner,
+      qualifying: steiner,
+      tierSummary: `Rudolf Steiner (${steiner.length})`,
+    };
+  }
+
   const allTyped = schools.filter((s) => {
+    if (s.st === 1 && s.g === 0) return false;
     if (filter.schoolType === "public") return s.t === 0;
     if (filter.schoolType === "private") return s.t === 1;
     return true;
