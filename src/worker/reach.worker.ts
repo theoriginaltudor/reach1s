@@ -1,48 +1,35 @@
-// reach.worker.ts - Client-side Web Worker running:
-//  - Milestone 1: RCH1 binary graph, historical traffic profiles, single-origin isochrones, hover probe
-//  - Milestone 2: Multi-source facility baseline, early-stopping candidate delta, national site optimizer
-
+import { parseRchGraph, snapToNearestNode, type RoadGraph, type SnapResult } from "../engine/format.ts";
+import { ReachSolver } from "../engine/solver.ts";
+import { buildIsochroneContours, type IsochroneCollection } from "../engine/contour.ts";
+import { HistoricalTrafficModel, type TrafficProfileId } from "../engine/traffic.ts";
 import {
-  parseRchGraph,
-  snapToNearestNode,
-  ReachSolver,
-  buildIsochroneContours,
-  HistoricalTrafficModel,
+  FacilityOptimizer,
   parsePopulationBin,
-  computeBaselineAccess,
-  evaluateCandidateSite,
-  findOptimalSites,
-  FACILITY_LAYERS,
-  SchoolReachEngine,
-  LivabilityEngine,
-  parseGreenBin,
-  parseTransitBin,
-  TransitEngine,
-  type RoadGraph,
-  type SnapResult,
-  type IsochroneCollection,
-  type TrafficProfileId,
-  type FacilitiesDataset,
-  type FacilityLayerId,
-  type BaselineResult,
   type BaselineStats,
   type CandidateImpact,
-  type RankedSite,
+  type FacilitiesDataset,
+  type FacilityLayerId,
+  type OptimizationResult,
+} from "../engine/optimizer.ts";
+import {
+  SchoolReachEngine,
+  type HomeSchoolsResult,
+  type SchoolFilterOptions,
   type SchoolsDataset,
   type SchoolTravelMode,
-  type SchoolTypeFilter,
-  type SchoolRankMetric,
-  type SchoolTierFilter,
-  type ReachableSchool,
-  type IncomeDataset,
+  type SchoolZonesResult,
+} from "../engine/schools.ts";
+import { parseTransitBin, TransitEngine } from "../engine/transit.ts";
+import {
+  LivabilityEngine,
+  parseGreenBin,
   type AvoidAreasDataset,
   type HousesDataset,
-  type HomeTypeFilter,
-  type HomeSortBy,
+  type IncomeDataset,
+  type LivabilityQuery,
+  type LivabilityResult,
   type NeighborhoodSnapshot,
-  type ScoredHouse,
-  type CommuteMode,
-} from "../engine/index.ts";
+} from "../engine/livability.ts";
 
 export interface InitRequest {
   type: "init";
@@ -100,9 +87,7 @@ export interface SchoolZonesRequest {
   requestId: number;
   travelMode: SchoolTravelMode;
   maxTimeSec: number;
-  schoolType: SchoolTypeFilter;
-  rankBy: SchoolRankMetric;
-  tier: SchoolTierFilter;
+  filter: SchoolFilterOptions;
   clipBbox?: readonly [number, number, number, number];
 }
 
@@ -113,30 +98,13 @@ export interface SchoolHomeRequest {
   lon: number;
   travelMode: SchoolTravelMode;
   maxTimeSec: number;
-  schoolType: SchoolTypeFilter;
-  rankBy: SchoolRankMetric;
-  tier: SchoolTierFilter;
+  filter: SchoolFilterOptions;
 }
 
 export interface LivabilitySpreadRequest {
   type: "livability-spread";
   requestId: number;
-  workLat: number;
-  workLon: number;
-  commuteMode: CommuteMode;
-  maxCommuteMin: number;
-  maxBudgetDkk: number;
-  homeType: HomeTypeFilter;
-  minRooms: number;
-  sortBy: HomeSortBy;
-  schoolMode: SchoolTravelMode;
-  schoolMaxMin: number;
-  schoolType: SchoolTypeFilter;
-  schoolTier: SchoolTierFilter;
-  steinerOnly?: boolean;
-  minAvoidKm: number;
-  includePrevention: boolean;
-  savedIds?: string[];
+  query: LivabilityQuery;
   trafficProfileId: TrafficProfileId;
 }
 
@@ -144,27 +112,8 @@ export interface LivabilityInspectRequest {
   type: "livability-inspect";
   lat: number;
   lon: number;
-  workLat: number;
-  workLon: number;
-  commuteMode: CommuteMode;
-  maxCommuteMin: number;
-  maxBudgetDkk: number;
-  homeType: HomeTypeFilter;
-  minRooms: number;
-  sortBy: HomeSortBy;
-  schoolMode: SchoolTravelMode;
-  schoolMaxMin: number;
-  schoolType: SchoolTypeFilter;
-  schoolTier: SchoolTierFilter;
-  steinerOnly?: boolean;
-  minAvoidKm: number;
-  includePrevention: boolean;
-  savedIds?: string[];
+  query: LivabilityQuery;
   trafficProfileId: TrafficProfileId;
-}
-
-export interface LivabilityStaticRequest {
-  type: "livability-static";
 }
 
 export type WorkerRequest =
@@ -177,8 +126,7 @@ export type WorkerRequest =
   | SchoolZonesRequest
   | SchoolHomeRequest
   | LivabilitySpreadRequest
-  | LivabilityInspectRequest
-  | LivabilityStaticRequest;
+  | LivabilityInspectRequest;
 
 export interface ProgressResponse {
   type: "progress";
@@ -203,6 +151,8 @@ export interface InitResponse {
   transitReady: boolean;
   housesCount: number;
   avoidCount: number;
+  incomeGeojson: IncomeDataset | null;
+  avoidAreas: AvoidAreasDataset | null;
 }
 
 export interface ErrorResponse {
@@ -264,10 +214,7 @@ export interface M2OptimizeResponse {
   requestId: number;
   layerId: FacilityLayerId;
   trafficProfileId: TrafficProfileId;
-  sites: RankedSite[];
-  evaluatedCandidates: number;
-  elapsedMs: number;
-  topSiteImpact: CandidateImpact | null;
+  result: OptimizationResult;
 }
 
 export interface SchoolZonesResponse {
@@ -275,14 +222,7 @@ export interface SchoolZonesResponse {
   requestId: number;
   travelMode: SchoolTravelMode;
   maxTimeSec: number;
-  qualifyingCount: number;
-  totalTypedCount: number;
-  totalSchoolsCount: number;
-  tierSummary: string;
-  zonesGeojson: IsochroneCollection;
-  schoolsGeojson: GeoJSON.FeatureCollection;
-  solveMs: number;
-  contourMs: number;
+  result: SchoolZonesResult;
   totalMs: number;
 }
 
@@ -291,40 +231,14 @@ export interface SchoolHomeResponse {
   requestId: number;
   travelMode: SchoolTravelMode;
   maxTimeSec: number;
-  snap: SnapResult | null;
-  homeGeojson: IsochroneCollection | null;
-  reachable: ReachableSchool[];
-  qualifyingReachableCount: number;
-  solveMs: number;
-  contourMs: number;
+  result: HomeSchoolsResult;
   totalMs: number;
-}
-
-export interface LivabilityStaticResponse {
-  type: "livability-static";
-  incomeGeojson: IncomeDataset | null;
-  avoidAreas: AvoidAreasDataset | null;
 }
 
 export interface LivabilitySpreadResponse {
   type: "livability-spread";
   requestId: number;
-  snap: SnapResult | null;
-  raster: {
-    width: number;
-    height: number;
-    rgba: Uint8ClampedArray;
-    bounds: [number, number, number, number];
-  } | null;
-  commuteRings: IsochroneCollection | null;
-  topHouses: ScoredHouse[];
-  housesGeojson: GeoJSON.FeatureCollection;
-  matchingHouseCount: number;
-  dreamHouseCount: number;
-  relaxedNote: string | null;
-  solveMs: number;
-  rasterMs: number;
-  totalMs: number;
+  result: LivabilityResult;
 }
 
 export interface LivabilityInspectResponse {
@@ -343,78 +257,17 @@ export type WorkerResponse =
   | M2OptimizeResponse
   | SchoolZonesResponse
   | SchoolHomeResponse
-  | LivabilityStaticResponse
   | LivabilitySpreadResponse
   | LivabilityInspectResponse;
 
 let graph: RoadGraph | null = null;
 let solver: ReachSolver | null = null;
 let trafficModel: HistoricalTrafficModel | null = null;
-let population: Float32Array | null = null;
-let facilities: FacilitiesDataset | null = null;
+let optimizer: FacilityOptimizer | null = null;
 let schoolsData: SchoolsDataset | null = null;
 let schoolEngine: SchoolReachEngine | null = null;
-let incomeData: IncomeDataset | null = null;
-let avoidData: AvoidAreasDataset | null = null;
-let housesData: HousesDataset | null = null;
 let livabilityEngine: LivabilityEngine | null = null;
 let hasSolved = false;
-
-// Cache computed baselines by `${layerId}:${trafficProfileId}`
-const baselineCache = new Map<string, BaselineResult>();
-const facilitiesGeojsonCache = new Map<FacilityLayerId, GeoJSON.FeatureCollection>();
-
-function getFacilitiesGeojson(layerId: FacilityLayerId): GeoJSON.FeatureCollection {
-  const cached = facilitiesGeojsonCache.get(layerId);
-  if (cached) return cached;
-  const list = facilities ? facilities[layerId] : [];
-  const fc: GeoJSON.FeatureCollection = {
-    type: "FeatureCollection",
-    features: list.map((f) => ({
-      type: "Feature",
-      properties: {
-        name: f.n || FACILITY_LAYERS[layerId].label,
-        emergency: f.e ?? 0,
-      },
-      geometry: {
-        type: "Point",
-        coordinates: [f.lon, f.lat],
-      },
-    })),
-  };
-  facilitiesGeojsonCache.set(layerId, fc);
-  return fc;
-}
-
-function getOrComputeBaseline(
-  layerId: FacilityLayerId,
-  trafficProfileId: TrafficProfileId,
-): BaselineResult {
-  if (!graph || !solver || !trafficModel || !population || !facilities) {
-    throw new Error("Milestone 2 data not initialized");
-  }
-  const key = `${layerId}:${trafficProfileId}`;
-  const cached = baselineCache.get(key);
-  if (cached) return cached;
-
-  const edgeCost = trafficModel.getEdgeCosts(trafficProfileId);
-  const res = computeBaselineAccess(
-    graph,
-    solver,
-    facilities[layerId],
-    population,
-    layerId,
-    edgeCost,
-    true,
-  );
-  // Keep cache bounded (max 8 baselines) to conserve mobile RAM
-  if (baselineCache.size >= 8) {
-    const firstKey = baselineCache.keys().next().value;
-    if (firstKey !== undefined) baselineCache.delete(firstKey);
-  }
-  baselineCache.set(key, res);
-  return res;
-}
 
 async function fetchWithProgress(url: string): Promise<ArrayBuffer> {
   const resp = await fetch(url);
@@ -460,7 +313,6 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
   try {
     if (msg.type === "init") {
       const tFetch0 = performance.now();
-      // Fetch road graph (with progress) + M2 + schools + income + avoid lists + live homes + green + transit in parallel
       const [graphBuf, popRes, facRes, schRes, incRes, avRes, hRes, greenRes, transitRes] =
         await Promise.all([
           fetchWithProgress(msg.graphUrl),
@@ -481,40 +333,30 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
       trafficModel = new HistoricalTrafficModel(graph);
       schoolEngine = new SchoolReachEngine(graph);
       hasSolved = false;
-      baselineCache.clear();
-      facilitiesGeojsonCache.clear();
 
-      let m2Ready = false;
-      if (popRes && facRes) {
-        population = parsePopulationBin(popRes, graph.nodeCount);
-        facilities = facRes;
-        m2Ready = true;
-      }
+      optimizer =
+        popRes && facRes
+          ? new FacilityOptimizer(graph, solver, parsePopulationBin(popRes, graph.nodeCount), facRes)
+          : null;
       schoolsData = schRes;
-      incomeData = incRes;
-      avoidData = avRes;
-      housesData = hRes;
       const greenData = greenRes ? parseGreenBin(greenRes, graph.nodeCount) : null;
       const transitGraph = transitRes ? parseTransitBin(transitRes) : null;
-      const transitEngine = transitGraph
-        ? new TransitEngine(graph, schoolEngine, transitGraph)
-        : null;
+      const transitEngine = transitGraph ? new TransitEngine(graph, schoolEngine, transitGraph) : null;
 
-      let livabilityReady = false;
-      if (schoolsData && housesData && avoidData) {
-        livabilityEngine = new LivabilityEngine(
-          graph,
-          schoolEngine,
-          schoolsData.schools,
-          housesData.houses,
-          avoidData.areas,
-          incomeData,
-          facilities?.hospitals ?? [],
-          greenData,
-          transitEngine,
-        );
-        livabilityReady = true;
-      }
+      livabilityEngine =
+        schoolsData && hRes && avRes
+          ? new LivabilityEngine(
+              graph,
+              schoolEngine,
+              schoolsData.schools,
+              hRes.houses,
+              avRes.areas,
+              incRes,
+              facRes?.hospitals ?? [],
+              greenData,
+              transitEngine,
+            )
+          : null;
       const parseMs = performance.now() - tParse0;
 
       const out: InitResponse = {
@@ -525,20 +367,22 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
         bbox: graph.bbox,
         fetchMs,
         parseMs,
-        m2Ready,
+        m2Ready: optimizer !== null,
         facilityCounts: {
-          hospitals: facilities?.hospitals.length ?? 0,
-          fire_stations: facilities?.fire_stations.length ?? 0,
-          ambulances: facilities?.ambulances.length ?? 0,
-          aeds: facilities?.aeds.length ?? 0,
+          hospitals: facRes?.hospitals.length ?? 0,
+          fire_stations: facRes?.fire_stations.length ?? 0,
+          ambulances: facRes?.ambulances.length ?? 0,
+          aeds: facRes?.aeds.length ?? 0,
         },
         schoolsReady: Boolean(schoolsData && schoolsData.schools.length > 0),
         schoolsCount: schoolsData?.schools.length ?? 0,
         schoolsSource: schoolsData?.source ?? "",
-        livabilityReady,
-        transitReady: Boolean(transitEngine),
-        housesCount: housesData?.houses.length ?? 0,
-        avoidCount: avoidData?.areas.length ?? 0,
+        livabilityReady: livabilityEngine !== null,
+        transitReady: transitEngine !== null,
+        housesCount: hRes?.houses.length ?? 0,
+        avoidCount: avRes?.areas.length ?? 0,
+        incomeGeojson: incRes,
+        avoidAreas: avRes,
       };
       self.postMessage(out);
       return;
@@ -554,7 +398,7 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
       const snapMs = performance.now() - tSnap0;
 
       if (!snap) {
-        const out: QueryResponse = {
+        self.postMessage({
           type: "result",
           requestId: msg.requestId,
           trafficProfileId: msg.trafficProfileId,
@@ -572,8 +416,7 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
             gridRows: 0,
             cellSizeMeters: 0,
           },
-        };
-        self.postMessage(out);
+        } satisfies QueryResponse);
         return;
       }
 
@@ -589,8 +432,7 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
         thresholdsSec: msg.thresholdsSec,
       });
 
-      const totalMs = performance.now() - tTotal0;
-      const out: QueryResponse = {
+      self.postMessage({
         type: "result",
         requestId: msg.requestId,
         trafficProfileId: msg.trafficProfileId,
@@ -601,15 +443,14 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
           trafficMs,
           solveMs: reach.elapsedMs,
           contourMs: geojson.meta.contourMs,
-          totalMs,
+          totalMs: performance.now() - tTotal0,
           settledNodes: reach.settledCount,
           algorithm: reach.algorithm,
           gridCols: geojson.meta.gridCols,
           gridRows: geojson.meta.gridRows,
           cellSizeMeters: geojson.meta.cellSizeMeters,
         },
-      };
-      self.postMessage(out);
+      } satisfies QueryResponse);
       return;
     }
 
@@ -625,76 +466,51 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
         return;
       }
       const snap = snapToNearestNode(graph, msg.lat, msg.lon, 2500);
-      if (!snap) {
-        self.postMessage({
-          type: "probe",
-          lat: msg.lat,
-          lon: msg.lon,
-          travelTimeSec: null,
-          snapDistanceMeters: null,
-        } satisfies ProbeResponse);
-        return;
-      }
-      const t = solver.getTimeSec(snap.node);
+      const t = snap ? solver.getTimeSec(snap.node) : Infinity;
       self.postMessage({
         type: "probe",
         lat: msg.lat,
         lon: msg.lon,
-        travelTimeSec: Number.isFinite(t) ? t : null,
-        snapDistanceMeters: snap.distanceMeters,
+        travelTimeSec: snap && Number.isFinite(t) ? t : null,
+        snapDistanceMeters: snap ? snap.distanceMeters : null,
       } satisfies ProbeResponse);
       return;
     }
 
     if (msg.type === "m2-baseline") {
+      if (!optimizer || !trafficModel) {
+        throw new Error("Milestone 2 data not initialized");
+      }
       const t0 = performance.now();
-      const base = getOrComputeBaseline(msg.layerId, msg.trafficProfileId);
-      const out: M2BaselineResponse = {
+      const base = optimizer.getBaseline(msg.layerId, trafficModel.getEdgeCosts(msg.trafficProfileId));
+      self.postMessage({
         type: "m2-baseline",
         requestId: msg.requestId,
         layerId: msg.layerId,
         trafficProfileId: msg.trafficProfileId,
         stats: base.stats,
         baselineGeojson: base.geojson,
-        facilitiesGeojson: getFacilitiesGeojson(msg.layerId),
+        facilitiesGeojson: optimizer.getFacilitiesGeojson(msg.layerId),
         totalMs: performance.now() - t0,
-      };
-      self.postMessage(out);
+      } satisfies M2BaselineResponse);
       return;
     }
 
     if (msg.type === "m2-candidate") {
-      if (!graph || !solver || !trafficModel || !population) {
+      if (!graph || !optimizer || !trafficModel) {
         throw new Error("Milestone 2 data not initialized");
       }
       const t0 = performance.now();
-      const base = getOrComputeBaseline(msg.layerId, msg.trafficProfileId);
       const snap = snapToNearestNode(graph, msg.lat, msg.lon, 15_000);
-      if (!snap) {
-        self.postMessage({
-          type: "m2-candidate",
-          requestId: msg.requestId,
-          layerId: msg.layerId,
-          trafficProfileId: msg.trafficProfileId,
-          snap: null,
-          impact: null,
-          totalMs: performance.now() - t0,
-        } satisfies M2CandidateResponse);
-        return;
-      }
-
-      const edgeCost = trafficModel.getEdgeCosts(msg.trafficProfileId);
-      const impact = evaluateCandidateSite(
-        graph,
-        solver,
-        base,
-        population,
-        snap.node,
-        msg.layerId,
-        edgeCost,
-        true,
-      );
-      const out: M2CandidateResponse = {
+      const impact = snap
+        ? optimizer.evaluateCandidateNode(
+            snap.node,
+            msg.layerId,
+            trafficModel.getEdgeCosts(msg.trafficProfileId),
+            true,
+          )
+        : null;
+      self.postMessage({
         type: "m2-candidate",
         requestId: msg.requestId,
         layerId: msg.layerId,
@@ -702,42 +518,25 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
         snap,
         impact,
         totalMs: performance.now() - t0,
-      };
-      self.postMessage(out);
+      } satisfies M2CandidateResponse);
       return;
     }
 
     if (msg.type === "m2-optimize") {
-      if (!graph || !solver || !trafficModel || !population) {
+      if (!optimizer || !trafficModel) {
         throw new Error("Milestone 2 data not initialized");
       }
-      const base = getOrComputeBaseline(msg.layerId, msg.trafficProfileId);
-      const edgeCost = trafficModel.getEdgeCosts(msg.trafficProfileId);
-      const opt = findOptimalSites(graph, solver, base, population, msg.layerId, edgeCost, 5, 48);
-      const topSiteImpact = opt.sites[0]
-        ? evaluateCandidateSite(
-            graph,
-            solver,
-            base,
-            population,
-            opt.sites[0].node,
-            msg.layerId,
-            edgeCost,
-            true,
-          )
-        : null;
-
-      const out: M2OptimizeResponse = {
+      const result = optimizer.findOptimalSites(
+        msg.layerId,
+        trafficModel.getEdgeCosts(msg.trafficProfileId),
+      );
+      self.postMessage({
         type: "m2-optimize",
         requestId: msg.requestId,
         layerId: msg.layerId,
         trafficProfileId: msg.trafficProfileId,
-        sites: opt.sites,
-        evaluatedCandidates: opt.evaluatedCandidates,
-        elapsedMs: opt.elapsedMs,
-        topSiteImpact,
-      };
-      self.postMessage(out);
+        result,
+      } satisfies M2OptimizeResponse);
       return;
     }
 
@@ -746,29 +545,21 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
         throw new Error("Schools dataset not initialized");
       }
       const t0 = performance.now();
-      const res = schoolEngine.computeSweetSpotZones(
+      const result = schoolEngine.computeSweetSpotZones(
         schoolsData.schools,
-        { schoolType: msg.schoolType, rankBy: msg.rankBy, tier: msg.tier },
+        msg.filter,
         msg.travelMode,
         msg.maxTimeSec,
         msg.clipBbox,
       );
-      const out: SchoolZonesResponse = {
+      self.postMessage({
         type: "schools-zones",
         requestId: msg.requestId,
         travelMode: msg.travelMode,
         maxTimeSec: msg.maxTimeSec,
-        qualifyingCount: res.qualifyingCount,
-        totalTypedCount: res.totalTypedCount,
-        totalSchoolsCount: res.totalSchoolsCount,
-        tierSummary: res.tierSummary,
-        zonesGeojson: res.zonesGeojson,
-        schoolsGeojson: res.schoolsGeojson,
-        solveMs: res.solveMs,
-        contourMs: res.contourMs,
+        result,
         totalMs: performance.now() - t0,
-      };
-      self.postMessage(out);
+      } satisfies SchoolZonesResponse);
       return;
     }
 
@@ -777,38 +568,22 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
         throw new Error("Schools dataset not initialized");
       }
       const t0 = performance.now();
-      const res = schoolEngine.queryHomeSchools(
+      const result = schoolEngine.queryHomeSchools(
         schoolsData.schools,
-        { schoolType: msg.schoolType, rankBy: msg.rankBy, tier: msg.tier },
+        msg.filter,
         msg.lat,
         msg.lon,
         msg.travelMode,
         msg.maxTimeSec,
       );
-      const out: SchoolHomeResponse = {
+      self.postMessage({
         type: "schools-home",
         requestId: msg.requestId,
         travelMode: msg.travelMode,
         maxTimeSec: msg.maxTimeSec,
-        snap: res.snap,
-        homeGeojson: res.homeGeojson,
-        reachable: res.reachable,
-        qualifyingReachableCount: res.qualifyingReachableCount,
-        solveMs: res.solveMs,
-        contourMs: res.contourMs,
+        result,
         totalMs: performance.now() - t0,
-      };
-      self.postMessage(out);
-      return;
-    }
-
-    if (msg.type === "livability-static") {
-      const out: LivabilityStaticResponse = {
-        type: "livability-static",
-        incomeGeojson: incomeData,
-        avoidAreas: avoidData,
-      };
-      self.postMessage(out);
+      } satisfies SchoolHomeResponse);
       return;
     }
 
@@ -816,43 +591,17 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
       if (!livabilityEngine || !trafficModel) {
         throw new Error("Spot Finder data not initialized");
       }
-      const edgeCost = trafficModel.getEdgeCosts(msg.trafficProfileId);
-      const res = livabilityEngine.computePerfectSpotSpread({
-        workLat: msg.workLat,
-        workLon: msg.workLon,
-        commuteMode: msg.commuteMode,
-        maxCommuteMin: msg.maxCommuteMin,
-        maxBudgetDkk: msg.maxBudgetDkk,
-        homeType: msg.homeType,
-        minRooms: msg.minRooms,
-        sortBy: msg.sortBy,
-        schoolMode: msg.schoolMode,
-        schoolMaxMin: msg.schoolMaxMin,
-        schoolType: msg.schoolType,
-        schoolTier: msg.schoolTier,
-        steinerOnly: msg.steinerOnly,
-        minAvoidKm: msg.minAvoidKm,
-        includePrevention: msg.includePrevention,
-        savedIds: msg.savedIds,
-        edgeCost,
-      });
+      const result = livabilityEngine.computePerfectSpotSpread(
+        msg.query,
+        trafficModel.getEdgeCosts(msg.trafficProfileId),
+      );
       const out: LivabilitySpreadResponse = {
         type: "livability-spread",
         requestId: msg.requestId,
-        snap: res.snap,
-        raster: res.raster,
-        commuteRings: res.commuteRings,
-        topHouses: res.topHouses,
-        housesGeojson: res.housesGeojson,
-        matchingHouseCount: res.matchingHouseCount,
-        dreamHouseCount: res.dreamHouseCount,
-        relaxedNote: res.relaxedNote,
-        solveMs: res.solveMs,
-        rasterMs: res.rasterMs,
-        totalMs: res.totalMs,
+        result,
       };
-      if (res.raster) {
-        (self as unknown as Worker).postMessage(out, [res.raster.rgba.buffer]);
+      if (result.raster) {
+        (self as unknown as Worker).postMessage(out, [result.raster.rgba.buffer]);
       } else {
         self.postMessage(out);
       }
@@ -864,34 +613,19 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
         self.postMessage({ type: "livability-inspect", snapshot: null } satisfies LivabilityInspectResponse);
         return;
       }
-      const edgeCost = trafficModel.getEdgeCosts(msg.trafficProfileId);
-      const snapshot = livabilityEngine.inspectLocation(msg.lat, msg.lon, {
-        workLat: msg.workLat,
-        workLon: msg.workLon,
-        commuteMode: msg.commuteMode,
-        maxCommuteMin: msg.maxCommuteMin,
-        maxBudgetDkk: msg.maxBudgetDkk,
-        homeType: msg.homeType,
-        minRooms: msg.minRooms,
-        sortBy: msg.sortBy,
-        schoolMode: msg.schoolMode,
-        schoolMaxMin: msg.schoolMaxMin,
-        schoolType: msg.schoolType,
-        schoolTier: msg.schoolTier,
-        steinerOnly: msg.steinerOnly,
-        minAvoidKm: msg.minAvoidKm,
-        includePrevention: msg.includePrevention,
-        savedIds: msg.savedIds,
-        edgeCost,
-      });
+      const snapshot = livabilityEngine.inspectLocation(
+        msg.lat,
+        msg.lon,
+        msg.query,
+        trafficModel.getEdgeCosts(msg.trafficProfileId),
+      );
       self.postMessage({ type: "livability-inspect", snapshot } satisfies LivabilityInspectResponse);
       return;
     }
   } catch (err) {
-    const out: ErrorResponse = {
+    self.postMessage({
       type: "error",
       message: err instanceof Error ? err.message : String(err),
-    };
-    self.postMessage(out);
+    } satisfies ErrorResponse);
   }
 };

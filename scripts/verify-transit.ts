@@ -1,12 +1,8 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import {
-  parseRchGraph,
-  snapToNearestNode,
-  SchoolReachEngine,
-  parseTransitBin,
-  TransitEngine,
-} from "../src/engine/index.ts";
+import { parseRchGraph, snapToNearestNode } from "../src/engine/format.ts";
+import { SchoolReachEngine } from "../src/engine/schools.ts";
+import { parseTransitBin, TransitEngine } from "../src/engine/transit.ts";
 
 const carBuf = readFileSync(resolve("data/denmark-car.bin"));
 const graph = parseRchGraph(

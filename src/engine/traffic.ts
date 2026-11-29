@@ -3,7 +3,7 @@
 // and Vejdirektoratet commuter patterns (directional inbound AM / outbound PM metro peaks).
 // Runs 100% client-side on top of the static RCH1 binary graph with zero server calls.
 
-import type { RoadGraph } from "./format.ts";
+import { EDGE_CLASS_MASK, EDGE_FLAG_FERRY, KM_PER_DEG_LAT, type RoadGraph } from "./format.ts";
 
 export type TrafficProfileId =
   | "free-flow"
@@ -143,9 +143,6 @@ const PROFILE_PARAMS: Record<TrafficProfileId, ProfileParams> = {
   },
 };
 
-const FLAG_FERRY = 1 << 4;
-const KM_PER_DEG_LAT = 111.32;
-
 export class HistoricalTrafficModel {
   private readonly graph: RoadGraph;
   /** Per-node urban core weight [0..1] (scaled by metro severity). */
@@ -230,13 +227,12 @@ export class HistoricalTrafficModel {
       for (let e = eStart; e < eEnd; e++) {
         const clsRaw = edgeClass[e];
         const base = edgeCost[e];
-        if ((clsRaw & FLAG_FERRY) !== 0) {
-          // Ferries operate on fixed timetables
+        if ((clsRaw & EDGE_FLAG_FERRY) !== 0) {
           out[e] = base;
           continue;
         }
 
-        const rc = clsRaw & 0x0f;
+        const rc = clsRaw & EDGE_CLASS_MASK;
         const v = edgeTarget[e];
         const cW = 0.5 * (uCore + coreW[v]);
         const bW = 0.5 * (uBelt + beltW[v]);

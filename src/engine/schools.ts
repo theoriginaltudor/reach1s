@@ -2,7 +2,7 @@
 // Uses a lazily-built symmetric (undirected non-motorway) active-mobility graph derived from RCH1
 // so pedestrians & cyclists are never blocked by car one-way streets and school<->home distances match.
 
-import { snapToNearestNode, type RoadGraph, type SnapResult } from "./format.ts";
+import { METERS_PER_DEG_LAT, snapToNearestNode, type RoadGraph, type SnapResult } from "./format.ts";
 import { ReachSolver, type ReachResult, type SourceSeed } from "./solver.ts";
 import { buildIsochroneContours, type IsochroneCollection } from "./contour.ts";
 
@@ -82,8 +82,7 @@ export interface HomeSchoolsResult {
   contourMs: number;
 }
 
-const METERS_PER_DEG_LAT = 111_320;
-const SINUOSITY = 1.04; // Account for gentle curvature of contracted road segments
+const SINUOSITY = 1.04;
 
 function bikeSpeedMps(rc: number): number {
   if (rc <= 2) return 0; // Motorway blocked
@@ -126,14 +125,12 @@ function hasEdge(
 function buildActiveMobilityGraph(carGraph: RoadGraph): {
   graph: RoadGraph;
   bikeCost: Uint16Array;
-  bikeBlocked: Uint8Array;
   walkCost: Uint16Array;
   walkBlocked: Uint8Array;
 } {
   const n = carGraph.nodeCount;
   const { nodeLat, nodeLon, headOffsets, edgeTarget, edgeClass } = carGraph;
 
-  // Pass 1: count outgoing degree per node including missing reverse edges for rc >= 3
   const deg = new Uint32Array(n);
   let totalEdges = 0;
   for (let u = 0; u < n; u++) {
@@ -141,7 +138,7 @@ function buildActiveMobilityGraph(carGraph: RoadGraph): {
     const e = headOffsets[u + 1];
     for (let idx = s; idx < e; idx++) {
       const rc = edgeClass[idx];
-      if (rc <= 2) continue; // Never allow motorways for walk or bike
+      if (rc <= 2) continue;
       const v = edgeTarget[idx];
       deg[u]++;
       totalEdges++;
@@ -160,12 +157,10 @@ function buildActiveMobilityGraph(carGraph: RoadGraph): {
   const newTarget = new Uint32Array(totalEdges);
   const newClass = new Uint8Array(totalEdges);
   const bikeCost = new Uint16Array(totalEdges);
-  const bikeBlocked = new Uint8Array(totalEdges); // all 0 since motorways excluded
   const walkCost = new Uint16Array(totalEdges);
   const walkBlocked = new Uint8Array(totalEdges);
   const cursor = new Uint32Array(newHead.subarray(0, n));
 
-  // Pass 2: fill forward + missing reverse edges with exact symmetric walk/bike costs
   for (let u = 0; u < n; u++) {
     const latU = nodeLat[u];
     const lonU = nodeLon[u];
@@ -212,10 +207,10 @@ function buildActiveMobilityGraph(carGraph: RoadGraph): {
     edgeClass: newClass,
   };
 
-  return { graph, bikeCost, bikeBlocked, walkCost, walkBlocked };
+  return { graph, bikeCost, walkCost, walkBlocked };
 }
 
-export function filterSchools(
+function filterSchools(
   schools: readonly SchoolRecord[],
   filter: SchoolFilterOptions,
 ): { allTyped: SchoolRecord[]; qualifying: SchoolRecord[]; tierSummary: string } {
@@ -356,91 +351,13 @@ export class SchoolReachEngine {
     maxTimeSec: number,
   ): { timeSec: Float32Array; schoolIdx: Int32Array; qualifying: SchoolRecord[] } {
     this.ensureBuilt();
-    const graph = this.activeGraph!;
     const { qualifying } = filterSchools(schools, filter);
     const { edgeCost, blockedEdges } = this.getModeParams(travelMode);
-
-    const n = graph.nodeCount;
-    const scale = graph.costUnitScale;
-    const maxCost = Math.max(1, Math.round(maxTimeSec * scale));
-    const timeSec = new Float32Array(n);
-    const schoolIdx = new Int32Array(n);
-    timeSec.fill(1e9);
-    schoolIdx.fill(-1);
-
-    if (qualifying.length === 0) {
-      return { timeSec, schoolIdx, qualifying };
-    }
-
-    // Compact Dial's multi-source Dijkstra propagating exact source school index
-    // (tie-break equal distance toward higher-ranked qualifying school since qualifying is already sorted!)
-    const dist = new Uint32Array(n);
-    dist.fill(0xffffffff);
-    const bucketHead = new Int32Array(maxCost + 2);
-    bucketHead.fill(-1);
-    const prev = new Int32Array(n);
-    const next = new Int32Array(n);
-    const { headOffsets, edgeTarget } = graph;
-
-    let queued = 0;
-    for (let i = 0; i < qualifying.length; i++) {
-      const u = qualifying[i].u;
-      if (dist[u] === 0) continue; // Keep higher-ranked school at same node
-      dist[u] = 0;
-      schoolIdx[u] = i;
-      const h = bucketHead[0];
-      prev[u] = -1;
-      next[u] = h;
-      if (h !== -1) prev[h] = u;
-      bucketHead[0] = u;
-      queued++;
-    }
-
-    const invScale = 1 / scale;
-    for (let b = 0; b <= maxCost && queued > 0; b++) {
-      let u = bucketHead[b];
-      if (u === -1) continue;
-      bucketHead[b] = -1;
-      while (u !== -1) {
-        const nextU = next[u];
-        queued--;
-        timeSec[u] = b * invScale;
-        const srcIdx = schoolIdx[u];
-
-        const s = headOffsets[u];
-        const e = headOffsets[u + 1];
-        for (let ei = s; ei < e; ei++) {
-          if (blockedEdges && blockedEdges[ei] !== 0) continue;
-          const v = edgeTarget[ei];
-          const nd = b + edgeCost[ei];
-          if (nd > maxCost) continue;
-          const oldD = dist[v];
-          if (nd < oldD) {
-            if (oldD !== 0xffffffff) {
-              const p = prev[v];
-              const nx = next[v];
-              if (p !== -1) next[p] = nx;
-              else bucketHead[oldD] = nx;
-              if (nx !== -1) prev[nx] = p;
-              queued--;
-            }
-            dist[v] = nd;
-            schoolIdx[v] = srcIdx;
-            const h = bucketHead[nd];
-            prev[v] = -1;
-            next[v] = h;
-            if (h !== -1) prev[h] = v;
-            bucketHead[nd] = v;
-            queued++;
-          } else if (nd === oldD && srcIdx < schoolIdx[v]) {
-            schoolIdx[v] = srcIdx;
-          }
-        }
-        u = nextU;
-      }
-    }
-
-    return { timeSec, schoolIdx, qualifying };
+    const { timeSec, sourceIdx } = this.homeSolver!.solveNearestSource(
+      qualifying.map((s) => s.u),
+      { maxTimeSec, edgeCost, blockedEdges },
+    );
+    return { timeSec, schoolIdx: sourceIdx, qualifying };
   }
 
   /**

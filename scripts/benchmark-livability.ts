@@ -1,19 +1,17 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { parseRchGraph } from "../src/engine/format.ts";
+import { HistoricalTrafficModel } from "../src/engine/traffic.ts";
+import { SchoolReachEngine, type SchoolsDataset } from "../src/engine/schools.ts";
+import { parseTransitBin, TransitEngine } from "../src/engine/transit.ts";
+import type { FacilitiesDataset } from "../src/engine/optimizer.ts";
 import {
-  parseRchGraph,
   parseGreenBin,
-  parseTransitBin,
-  TransitEngine,
-  HistoricalTrafficModel,
-  SchoolReachEngine,
   LivabilityEngine,
-  type SchoolsDataset,
   type HousesDataset,
   type AvoidAreasDataset,
   type IncomeDataset,
-  type FacilitiesDataset,
-} from "../src/engine/index.ts";
+} from "../src/engine/livability.ts";
 
 const binBuf = readFileSync(resolve("data/denmark-car.bin"));
 const graph = parseRchGraph(
@@ -64,22 +62,24 @@ const offices = [
 
 for (let i = 0; i < offices.length; i++) {
   const o = offices[i];
-  const res = livability.computePerfectSpotSpread({
-    workLat: o.lat,
-    workLon: o.lon,
-    maxCommuteMin: 30,
-    maxBudgetDkk: o.budget,
-    homeType: "all",
-    minRooms: 3,
-    sortBy: "fit",
-    schoolMode: "bike",
-    schoolMaxMin: 10,
-    schoolType: "all",
-    schoolTier: "top25",
-    minAvoidKm: 2.5,
-    includePrevention: true,
+  const res = livability.computePerfectSpotSpread(
+    {
+      workLat: o.lat,
+      workLon: o.lon,
+      maxCommuteMin: 30,
+      maxBudgetDkk: o.budget,
+      homeType: "all",
+      minRooms: 3,
+      sortBy: "fit",
+      schoolMode: "bike",
+      schoolMaxMin: 10,
+      schoolType: "all",
+      schoolTier: "top25",
+      minAvoidKm: 2.5,
+      includePrevention: true,
+    },
     edgeCost,
-  });
+  );
   const tag = i === 0 ? " (cold, incl. 1-time school+hospital fields)" : " (warm drag)";
   console.log(
     `[${o.name}]${tag}\n  total ${res.totalMs.toFixed(1)} ms | work Dijkstra ${res.solveMs.toFixed(1)} ms | Green-Red raster ${res.rasterMs.toFixed(1)} ms | ${res.dreamHouseCount} great / ${res.matchingHouseCount} homes`,
@@ -92,23 +92,24 @@ for (let i = 0; i < offices.length; i++) {
   }
 }
 
-// Test Smart Progressive Fallback on tight constraints (House only, ≤4.0M, 4+ rooms, 20m from CPH Center)
-const tight = livability.computePerfectSpotSpread({
-  workLat: 55.6761,
-  workLon: 12.5683,
-  maxCommuteMin: 20,
-  maxBudgetDkk: 4_000_000,
-  homeType: "house",
-  minRooms: 4,
-  sortBy: "fit",
-  schoolMode: "bike",
-  schoolMaxMin: 10,
-  schoolType: "all",
-  schoolTier: "top25",
-  minAvoidKm: 2.5,
-  includePrevention: true,
+const tight = livability.computePerfectSpotSpread(
+  {
+    workLat: 55.6761,
+    workLon: 12.5683,
+    maxCommuteMin: 20,
+    maxBudgetDkk: 4_000_000,
+    homeType: "house",
+    minRooms: 4,
+    sortBy: "fit",
+    schoolMode: "bike",
+    schoolMaxMin: 10,
+    schoolType: "all",
+    schoolTier: "top25",
+    minAvoidKm: 2.5,
+    includePrevention: true,
+  },
   edgeCost,
-});
+);
 console.log(`\n[Smart Fallback Test: House only, ≤4.0M, 4+r, 20m from CPH] total ${tight.totalMs.toFixed(1)} ms`);
 console.log(`  relaxedNote: ${tight.relaxedNote}`);
 for (const h of tight.topHouses.slice(0, 3)) {
@@ -121,23 +122,25 @@ for (const h of tight.topHouses.slice(0, 3)) {
 // Test Transit & Bike+Train modes end-to-end inside LivabilityEngine
 const relLbl = (t: number) => (t === 3 ? "Reliable" : t === 2 ? "Usually on time" : t === 1 ? "Delays common" : "—");
 for (const mode of ["transit", "bike_transit"] as const) {
-  const trRes = livability.computePerfectSpotSpread({
-    workLat: 55.6761,
-    workLon: 12.5683,
-    commuteMode: mode,
-    maxCommuteMin: 45,
-    maxBudgetDkk: 4_500_000,
-    homeType: "all",
-    minRooms: 3,
-    sortBy: "fit",
-    schoolMode: "bike",
-    schoolMaxMin: 10,
-    schoolType: "all",
-    schoolTier: "top25",
-    minAvoidKm: 2.5,
-    includePrevention: true,
+  const trRes = livability.computePerfectSpotSpread(
+    {
+      workLat: 55.6761,
+      workLon: 12.5683,
+      commuteMode: mode,
+      maxCommuteMin: 45,
+      maxBudgetDkk: 4_500_000,
+      homeType: "all",
+      minRooms: 3,
+      sortBy: "fit",
+      schoolMode: "bike",
+      schoolMaxMin: 10,
+      schoolType: "all",
+      schoolTier: "top25",
+      minAvoidKm: 2.5,
+      includePrevention: true,
+    },
     edgeCost,
-  });
+  );
   console.log(
     `\n[CPH Center · ${mode} · 45m AM+PM avg · ≤4.5M · 3+r] total ${trRes.totalMs.toFixed(1)} ms (solve ${trRes.solveMs.toFixed(1)} ms + raster ${trRes.rasterMs.toFixed(1)} ms) | ${trRes.dreamHouseCount} great / ${trRes.matchingHouseCount} homes`,
   );

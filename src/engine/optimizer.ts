@@ -4,12 +4,12 @@
 //  2) Early-stopping delta Dijkstra (~2-6ms) for real-time candidate facility impact
 //  3) One-click national "Find Best Site" optimizer scanning top underserved hotspots (~150ms)
 
-import type { RoadGraph } from "./format.ts";
+import { approxDistKm, type RoadGraph } from "./format.ts";
 import type { ReachSolver } from "./solver.ts";
 import { buildIsochroneContours, type IsochroneCollection } from "./contour.ts";
 
-export const RPOP_MAGIC = 0x504f5052; // "RPOP" little-endian
-export const RPOP_VERSION = 1;
+const RPOP_MAGIC = 0x504f5052;
+const RPOP_VERSION = 1;
 
 export type FacilityLayerId = "hospitals" | "fire_stations" | "ambulances" | "aeds";
 
@@ -159,10 +159,10 @@ export interface OptimizationResult {
   sites: RankedSite[];
   evaluatedCandidates: number;
   elapsedMs: number;
+  topSiteImpact: CandidateImpact | null;
 }
 
 const INF = 0xffffffff;
-const KM_PER_DEG_LAT = 111.32;
 
 export function parsePopulationBin(buffer: ArrayBuffer, expectedNodeCount: number): Float32Array {
   if (buffer.byteLength < 16) {
@@ -184,296 +184,331 @@ export function parsePopulationBin(buffer: ArrayBuffer, expectedNodeCount: numbe
   return new Float32Array(buffer, 16, nodeCount);
 }
 
-/**
- * Computes national baseline access from all existing facilities in one multi-source Dijkstra pass,
- * plus exact population coverage statistics and underserved population hotspots.
- */
-export function computeBaselineAccess(
-  graph: RoadGraph,
-  solver: ReachSolver,
-  facilities: readonly FacilityPoint[],
-  population: Float32Array,
-  layerId: FacilityLayerId,
-  edgeCost?: Uint16Array,
-  includeContours = true,
-): BaselineResult {
-  const cfg = FACILITY_LAYERS[layerId];
-  const scale = graph.costUnitScale;
-  const targetDs = Math.round(cfg.targetSec * scale);
-  const capDs = Math.round(cfg.baselineMaxSec * scale);
+export class FacilityOptimizer {
+  private readonly graph: RoadGraph;
+  private readonly solver: ReachSolver;
+  private readonly population: Float32Array;
+  private readonly facilities: FacilitiesDataset;
+  private readonly baselineCache: Array<{
+    layerId: FacilityLayerId;
+    edgeCost: Uint16Array;
+    result: BaselineResult;
+  }> = [];
+  private readonly facilitiesGeojsonCache = new Map<FacilityLayerId, GeoJSON.FeatureCollection>();
 
-  const seeds = facilities.map((f) => ({ node: f.u }));
-  const reach = solver.solve(seeds, {
-    maxTimeSec: cfg.baselineMaxSec,
-    edgeCost,
-  });
-  const baselineDist = solver.snapshotBaseline();
-
-  // Aggregate national coverage stats + coarse 72x72 underserved-population hotspot grid (~5km cells)
-  const [minLon, minLat, maxLon, maxLat] = graph.bbox;
-  const lonSpan = Math.max(1e-5, maxLon - minLon);
-  const latSpan = Math.max(1e-5, maxLat - minLat);
-  const hCols = 72;
-  const hRows = 72;
-  const cellUnderserved = new Float64Array(hCols * hRows);
-  const cellBestNode = new Int32Array(hCols * hRows);
-  cellBestNode.fill(-1);
-  const cellBestNodePop = new Float32Array(hCols * hRows);
-
-  const n = graph.nodeCount;
-  const { nodeLat, nodeLon } = graph;
-  let totalPop = 0;
-  let coveredPop = 0;
-  let weightedSecSum = 0;
-
-  for (let u = 0; u < n; u++) {
-    const pop = population[u];
-    if (pop <= 0) continue;
-    totalPop += pop;
-    const d = baselineDist[u];
-    if (d <= targetDs) {
-      coveredPop += pop;
-      weightedSecSum += pop * (d / scale);
-    } else {
-      const capped = d === INF ? capDs : Math.min(d, capDs);
-      weightedSecSum += pop * (capped / scale);
-
-      const c = Math.max(0, Math.min(hCols - 1, Math.floor(((nodeLon[u] - minLon) / lonSpan) * hCols)));
-      const r = Math.max(0, Math.min(hRows - 1, Math.floor(((nodeLat[u] - minLat) / latSpan) * hRows)));
-      const cid = r * hCols + c;
-      cellUnderserved[cid] += pop;
-      if (pop > cellBestNodePop[cid]) {
-        cellBestNodePop[cid] = pop;
-        cellBestNode[cid] = u;
-      }
-    }
+  constructor(
+    graph: RoadGraph,
+    solver: ReachSolver,
+    population: Float32Array,
+    facilities: FacilitiesDataset,
+  ) {
+    this.graph = graph;
+    this.solver = solver;
+    this.population = population;
+    this.facilities = facilities;
   }
 
-  const hotspots: UnderservedHotspot[] = [];
-  for (let cid = 0; cid < hCols * hRows; cid++) {
-    const uPop = cellUnderserved[cid];
-    const bestU = cellBestNode[cid];
-    if (uPop > 50 && bestU >= 0) {
-      hotspots.push({
-        node: bestU,
-        lat: nodeLat[bestU],
-        lon: nodeLon[bestU],
-        underservedPop: uPop,
+  getFacilitiesGeojson(layerId: FacilityLayerId): GeoJSON.FeatureCollection {
+    const cached = this.facilitiesGeojsonCache.get(layerId);
+    if (cached) return cached;
+    const fc: GeoJSON.FeatureCollection = {
+      type: "FeatureCollection",
+      features: this.facilities[layerId].map((f) => ({
+        type: "Feature",
+        properties: {
+          name: f.n || FACILITY_LAYERS[layerId].label,
+          emergency: f.e ?? 0,
+        },
+        geometry: {
+          type: "Point",
+          coordinates: [f.lon, f.lat],
+        },
+      })),
+    };
+    this.facilitiesGeojsonCache.set(layerId, fc);
+    return fc;
+  }
+
+  /**
+   * Computes (or returns cached) national baseline access from all existing facilities
+   * in one multi-source Dijkstra pass, plus population coverage stats and underserved hotspots.
+   */
+  getBaseline(
+    layerId: FacilityLayerId,
+    edgeCost?: Uint16Array,
+    includeContours = true,
+  ): BaselineResult {
+    const cost = edgeCost ?? this.graph.edgeCost;
+    const hit = this.baselineCache.find((e) => e.layerId === layerId && e.edgeCost === cost);
+    if (hit) return hit.result;
+
+    const cfg = FACILITY_LAYERS[layerId];
+    const list = this.facilities[layerId];
+    const scale = this.graph.costUnitScale;
+    const targetDs = Math.round(cfg.targetSec * scale);
+    const capDs = Math.round(cfg.baselineMaxSec * scale);
+
+    const seeds = list.map((f) => ({ node: f.u }));
+    const reach = this.solver.solve(seeds, {
+      maxTimeSec: cfg.baselineMaxSec,
+      edgeCost: cost,
+    });
+    const baselineDist = this.solver.snapshotBaseline();
+
+    const [minLon, minLat, maxLon, maxLat] = this.graph.bbox;
+    const lonSpan = Math.max(1e-5, maxLon - minLon);
+    const latSpan = Math.max(1e-5, maxLat - minLat);
+    const hCols = 72;
+    const hRows = 72;
+    const cellUnderserved = new Float64Array(hCols * hRows);
+    const cellBestNode = new Int32Array(hCols * hRows);
+    cellBestNode.fill(-1);
+    const cellBestNodePop = new Float32Array(hCols * hRows);
+
+    const n = this.graph.nodeCount;
+    const { nodeLat, nodeLon } = this.graph;
+    const population = this.population;
+    let totalPop = 0;
+    let coveredPop = 0;
+    let weightedSecSum = 0;
+
+    for (let u = 0; u < n; u++) {
+      const pop = population[u];
+      if (pop <= 0) continue;
+      totalPop += pop;
+      const d = baselineDist[u];
+      if (d <= targetDs) {
+        coveredPop += pop;
+        weightedSecSum += pop * (d / scale);
+      } else {
+        const capped = d === INF ? capDs : Math.min(d, capDs);
+        weightedSecSum += pop * (capped / scale);
+
+        const c = Math.max(0, Math.min(hCols - 1, Math.floor(((nodeLon[u] - minLon) / lonSpan) * hCols)));
+        const r = Math.max(0, Math.min(hRows - 1, Math.floor(((nodeLat[u] - minLat) / latSpan) * hRows)));
+        const cid = r * hCols + c;
+        cellUnderserved[cid] += pop;
+        if (pop > cellBestNodePop[cid]) {
+          cellBestNodePop[cid] = pop;
+          cellBestNode[cid] = u;
+        }
+      }
+    }
+
+    const hotspots: UnderservedHotspot[] = [];
+    for (let cid = 0; cid < hCols * hRows; cid++) {
+      const uPop = cellUnderserved[cid];
+      const bestU = cellBestNode[cid];
+      if (uPop > 50 && bestU >= 0) {
+        hotspots.push({
+          node: bestU,
+          lat: nodeLat[bestU],
+          lon: nodeLon[bestU],
+          underservedPop: uPop,
+        });
+      }
+    }
+    hotspots.sort((a, b) => b.underservedPop - a.underservedPop);
+
+    const geojson: IsochroneCollection = includeContours
+      ? buildIsochroneContours(this.graph, reach, {
+          thresholdsSec: cfg.baselineThresholdsSec,
+          maxGridDim: 220,
+          targetCellMeters: 1200,
+          maxOffRoadMeters: 1800,
+        })
+      : {
+          type: "FeatureCollection",
+          features: [],
+          meta: { gridCols: 0, gridRows: 0, cellSizeMeters: 0, contourMs: 0 },
+        };
+
+    const underservedPop = Math.max(0, totalPop - coveredPop);
+    const result: BaselineResult = {
+      stats: {
+        layerId,
+        facilityCount: list.length,
+        targetMin: Math.round(cfg.targetSec / 60),
+        totalPopulation: totalPop,
+        coveredPopulation: coveredPop,
+        underservedPopulation: underservedPop,
+        coveragePct: totalPop > 0 ? (100 * coveredPop) / totalPop : 0,
+        avgAccessMin: totalPop > 0 ? weightedSecSum / (totalPop * 60) : 0,
+        solveMs: reach.elapsedMs,
+        contourMs: geojson.meta.contourMs,
+      },
+      baselineDist,
+      hotspots,
+      geojson,
+    };
+
+    if (includeContours) {
+      if (this.baselineCache.length >= 8) {
+        this.baselineCache.shift();
+      }
+      this.baselineCache.push({ layerId, edgeCost: cost, result });
+    }
+    return result;
+  }
+
+  /**
+   * Evaluates dropping 1 new candidate facility at `candidateNode` using exact early-stopping delta Dijkstra.
+   */
+  evaluateCandidateNode(
+    candidateNode: number,
+    layerId: FacilityLayerId,
+    edgeCost?: Uint16Array,
+    includeContour = true,
+  ): CandidateImpact {
+    const cost = edgeCost ?? this.graph.edgeCost;
+    const baseline = this.getBaseline(layerId, cost, true);
+    return this.scoreCandidate(baseline, candidateNode, layerId, cost, includeContour);
+  }
+
+  /**
+   * Evaluates up to `maxCandidates` spatially diverse underserved hotspots across Denmark
+   * and returns the Top K highest-impact locations plus contoured impact for site #1.
+   */
+  findOptimalSites(
+    layerId: FacilityLayerId,
+    edgeCost?: Uint16Array,
+    topK = 5,
+    maxCandidates = 48,
+  ): OptimizationResult {
+    const t0 = performance.now();
+    const cost = edgeCost ?? this.graph.edgeCost;
+    const baseline = this.getBaseline(layerId, cost, true);
+    const cfg = FACILITY_LAYERS[layerId];
+
+    const candidates: UnderservedHotspot[] = [];
+    const seedSepKm = Math.max(4, cfg.optMinSpacingKm * 0.55);
+    for (const h of baseline.hotspots) {
+      if (candidates.length >= maxCandidates) break;
+      if (candidates.some((c) => approxDistKm(h.lat, h.lon, c.lat, c.lon) < seedSepKm)) continue;
+      candidates.push(h);
+    }
+
+    const scored: Omit<RankedSite, "rank">[] = [];
+    for (const cand of candidates) {
+      const res = this.scoreCandidate(baseline, cand.node, layerId, cost, false);
+      scored.push({
+        node: res.node,
+        lat: res.lat,
+        lon: res.lon,
+        newlyCoveredPop: res.newlyCoveredPop,
+        improvedPop: res.improvedPop,
+        avgTimeSavedMin: res.avgTimeSavedMin,
+        personMinutesSaved: res.personMinutesSaved,
       });
     }
-  }
-  hotspots.sort((a, b) => b.underservedPop - a.underservedPop);
 
-  const geojson: IsochroneCollection = includeContours
-    ? buildIsochroneContours(graph, reach, {
-        thresholdsSec: cfg.baselineThresholdsSec,
-        maxGridDim: 220,
-        targetCellMeters: 1200,
-        maxOffRoadMeters: 1800,
-      })
-    : {
-        type: "FeatureCollection",
-        features: [],
-        meta: { gridCols: 0, gridRows: 0, cellSizeMeters: 0, contourMs: 0 },
-      };
-
-  const underservedPop = Math.max(0, totalPop - coveredPop);
-  return {
-    stats: {
-      layerId,
-      facilityCount: facilities.length,
-      targetMin: Math.round(cfg.targetSec / 60),
-      totalPopulation: totalPop,
-      coveredPopulation: coveredPop,
-      underservedPopulation: underservedPop,
-      coveragePct: totalPop > 0 ? (100 * coveredPop) / totalPop : 0,
-      avgAccessMin: totalPop > 0 ? weightedSecSum / (totalPop * 60) : 0,
-      solveMs: reach.elapsedMs,
-      contourMs: geojson.meta.contourMs,
-    },
-    baselineDist,
-    hotspots,
-    geojson,
-  };
-}
-
-/**
- * Evaluates dropping 1 new candidate facility at `candidateNode` using exact early-stopping delta Dijkstra.
- * Only visits nodes where the candidate beats all existing facilities (~2-6 ms).
- */
-export function evaluateCandidateSite(
-  graph: RoadGraph,
-  solver: ReachSolver,
-  baseline: BaselineResult,
-  population: Float32Array,
-  candidateNode: number,
-  layerId: FacilityLayerId,
-  edgeCost?: Uint16Array,
-  includeContour = true,
-): CandidateImpact {
-  const cfg = FACILITY_LAYERS[layerId];
-  const scale = graph.costUnitScale;
-  const targetDs = Math.round(cfg.targetSec * scale);
-  const minImproveDs = Math.round(cfg.minImproveSec * scale);
-  const capDs = Math.round(cfg.baselineMaxSec * scale);
-  const baselineDist = baseline.baselineDist;
-
-  const reach = solver.solve([{ node: candidateNode }], {
-    maxTimeSec: cfg.candidateMaxSec,
-    baselineDist,
-    edgeCost,
-  });
-
-  const { settledCount, settledNodes, dist } = reach;
-  let newlyCoveredPop = 0;
-  let improvedPop = 0;
-  let improvedPersonDs = 0;
-  let totalPersonDs = 0;
-
-  for (let i = 0; i < settledCount; i++) {
-    const u = settledNodes[i];
-    const pop = population[u];
-    if (pop <= 0) continue;
-
-    const newD = dist[u];
-    const oldD = baselineDist[u];
-    if (newD >= oldD) continue;
-
-    const oldCapped = oldD === INF ? capDs : Math.min(oldD, capDs);
-    const savedDs = Math.max(0, oldCapped - newD);
-    totalPersonDs += pop * savedDs;
-
-    if (oldD > targetDs && newD <= targetDs) {
-      newlyCoveredPop += pop;
-    }
-    if (savedDs >= minImproveDs) {
-      improvedPop += pop;
-      improvedPersonDs += pop * savedDs;
-    }
-  }
-
-  const gainGeojson =
-    includeContour && settledCount > 0
-      ? buildIsochroneContours(graph, reach, {
-          thresholdsSec: [cfg.targetSec, cfg.candidateMaxSec],
-          maxGridDim: 160,
-          targetCellMeters: 450,
-          maxOffRoadMeters: 1100,
-        })
-      : null;
-
-  const newCoveredTotal = baseline.stats.coveredPopulation + newlyCoveredPop;
-  const newCoveragePct =
-    baseline.stats.totalPopulation > 0
-      ? (100 * newCoveredTotal) / baseline.stats.totalPopulation
-      : baseline.stats.coveragePct;
-
-  return {
-    node: candidateNode,
-    lat: graph.nodeLat[candidateNode],
-    lon: graph.nodeLon[candidateNode],
-    newlyCoveredPop,
-    improvedPop,
-    avgTimeSavedMin: improvedPop > 0 ? improvedPersonDs / (improvedPop * scale * 60) : 0,
-    personMinutesSaved: totalPersonDs / (scale * 60),
-    newCoveragePct,
-    settledNodes: settledCount,
-    solveMs: reach.elapsedMs,
-    contourMs: gainGeojson ? gainGeojson.meta.contourMs : 0,
-    gainGeojson,
-  };
-}
-
-function approxDistKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
-  const cosLat = Math.cos(((lat1 + lat2) * 0.5 * Math.PI) / 180);
-  const dy = (lat2 - lat1) * KM_PER_DEG_LAT;
-  const dx = (lon2 - lon1) * KM_PER_DEG_LAT * cosLat;
-  return Math.hypot(dx, dy);
-}
-
-/**
- * Evaluates up to `maxCandidates` spatially diverse underserved hotspots across Denmark
- * using early-stopping delta Dijkstra and returns the Top K highest-impact locations.
- */
-export function findOptimalSites(
-  graph: RoadGraph,
-  solver: ReachSolver,
-  baseline: BaselineResult,
-  population: Float32Array,
-  layerId: FacilityLayerId,
-  edgeCost?: Uint16Array,
-  topK = 5,
-  maxCandidates = 48,
-): OptimizationResult {
-  const t0 = performance.now();
-  const cfg = FACILITY_LAYERS[layerId];
-
-  // Select up to `maxCandidates` spatially diverse hotspot seeds
-  const candidates: UnderservedHotspot[] = [];
-  const seedSepKm = Math.max(4, cfg.optMinSpacingKm * 0.55);
-  for (const h of baseline.hotspots) {
-    if (candidates.length >= maxCandidates) break;
-    let tooClose = false;
-    for (const c of candidates) {
-      if (approxDistKm(h.lat, h.lon, c.lat, c.lon) < seedSepKm) {
-        tooClose = true;
-        break;
+    scored.sort((a, b) => {
+      if (Math.abs(b.newlyCoveredPop - a.newlyCoveredPop) > 1) {
+        return b.newlyCoveredPop - a.newlyCoveredPop;
       }
-    }
-    if (!tooClose) candidates.push(h);
-  }
-
-  // Evaluate each candidate with zero-contour early-stopping delta Dijkstra
-  const scored: Omit<RankedSite, "rank">[] = [];
-  for (const cand of candidates) {
-    const res = evaluateCandidateSite(
-      graph,
-      solver,
-      baseline,
-      population,
-      cand.node,
-      layerId,
-      edgeCost,
-      false,
-    );
-    scored.push({
-      node: res.node,
-      lat: res.lat,
-      lon: res.lon,
-      newlyCoveredPop: res.newlyCoveredPop,
-      improvedPop: res.improvedPop,
-      avgTimeSavedMin: res.avgTimeSavedMin,
-      personMinutesSaved: res.personMinutesSaved,
+      return b.personMinutesSaved - a.personMinutesSaved;
     });
-  }
 
-  // Rank primarily by newly covered population inside SLA target, tie-break by person-minutes saved
-  scored.sort((a, b) => {
-    if (Math.abs(b.newlyCoveredPop - a.newlyCoveredPop) > 1) {
-      return b.newlyCoveredPop - a.newlyCoveredPop;
-    }
-    return b.personMinutesSaved - a.personMinutesSaved;
-  });
-
-  // Pick topK spatially distinct sites so recommendations span distinct Danish regions/towns
-  const topSites: RankedSite[] = [];
-  for (const s of scored) {
-    if (topSites.length >= topK) break;
-    let tooClose = false;
-    for (const chosen of topSites) {
-      if (approxDistKm(s.lat, s.lon, chosen.lat, chosen.lon) < cfg.optMinSpacingKm) {
-        tooClose = true;
-        break;
+    const topSites: RankedSite[] = [];
+    for (const s of scored) {
+      if (topSites.length >= topK) break;
+      if (topSites.some((chosen) => approxDistKm(s.lat, s.lon, chosen.lat, chosen.lon) < cfg.optMinSpacingKm)) {
+        continue;
       }
-    }
-    if (!tooClose) {
       topSites.push({ rank: topSites.length + 1, ...s });
     }
+
+    const elapsedMs = performance.now() - t0;
+    const topSiteImpact = topSites[0]
+      ? this.scoreCandidate(baseline, topSites[0].node, layerId, cost, true)
+      : null;
+
+    return {
+      sites: topSites,
+      evaluatedCandidates: candidates.length,
+      elapsedMs,
+      topSiteImpact,
+    };
   }
 
-  return {
-    sites: topSites,
-    evaluatedCandidates: candidates.length,
-    elapsedMs: performance.now() - t0,
-  };
+  private scoreCandidate(
+    baseline: BaselineResult,
+    candidateNode: number,
+    layerId: FacilityLayerId,
+    edgeCost: Uint16Array,
+    includeContour: boolean,
+  ): CandidateImpact {
+    const cfg = FACILITY_LAYERS[layerId];
+    const scale = this.graph.costUnitScale;
+    const targetDs = Math.round(cfg.targetSec * scale);
+    const minImproveDs = Math.round(cfg.minImproveSec * scale);
+    const capDs = Math.round(cfg.baselineMaxSec * scale);
+    const baselineDist = baseline.baselineDist;
+
+    const reach = this.solver.solve([{ node: candidateNode }], {
+      maxTimeSec: cfg.candidateMaxSec,
+      baselineDist,
+      edgeCost,
+    });
+
+    const { settledCount, settledNodes, dist } = reach;
+    const population = this.population;
+    let newlyCoveredPop = 0;
+    let improvedPop = 0;
+    let improvedPersonDs = 0;
+    let totalPersonDs = 0;
+
+    for (let i = 0; i < settledCount; i++) {
+      const u = settledNodes[i];
+      const pop = population[u];
+      if (pop <= 0) continue;
+
+      const newD = dist[u];
+      const oldD = baselineDist[u];
+      if (newD >= oldD) continue;
+
+      const oldCapped = oldD === INF ? capDs : Math.min(oldD, capDs);
+      const savedDs = Math.max(0, oldCapped - newD);
+      totalPersonDs += pop * savedDs;
+
+      if (oldD > targetDs && newD <= targetDs) {
+        newlyCoveredPop += pop;
+      }
+      if (savedDs >= minImproveDs) {
+        improvedPop += pop;
+        improvedPersonDs += pop * savedDs;
+      }
+    }
+
+    const gainGeojson =
+      includeContour && settledCount > 0
+        ? buildIsochroneContours(this.graph, reach, {
+            thresholdsSec: [cfg.targetSec, cfg.candidateMaxSec],
+            maxGridDim: 160,
+            targetCellMeters: 450,
+            maxOffRoadMeters: 1100,
+          })
+        : null;
+
+    const newCoveredTotal = baseline.stats.coveredPopulation + newlyCoveredPop;
+    const newCoveragePct =
+      baseline.stats.totalPopulation > 0
+        ? (100 * newCoveredTotal) / baseline.stats.totalPopulation
+        : baseline.stats.coveragePct;
+
+    return {
+      node: candidateNode,
+      lat: this.graph.nodeLat[candidateNode],
+      lon: this.graph.nodeLon[candidateNode],
+      newlyCoveredPop,
+      improvedPop,
+      avgTimeSavedMin: improvedPop > 0 ? improvedPersonDs / (improvedPop * scale * 60) : 0,
+      personMinutesSaved: totalPersonDs / (scale * 60),
+      newCoveragePct,
+      settledNodes: settledCount,
+      solveMs: reach.elapsedMs,
+      contourMs: gainGeojson ? gainGeojson.meta.contourMs : 0,
+      gainGeojson,
+    };
+  }
 }
