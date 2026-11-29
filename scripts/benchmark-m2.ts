@@ -7,10 +7,8 @@ import { parseRchGraph } from "../src/engine/format.ts";
 import { ReachSolver } from "../src/engine/solver.ts";
 import { HistoricalTrafficModel } from "../src/engine/traffic.ts";
 import {
+  FacilityOptimizer,
   parsePopulationBin,
-  computeBaselineAccess,
-  evaluateCandidateSite,
-  findOptimalSites,
   FACILITY_LAYERS,
   type FacilitiesDataset,
   type FacilityLayerId,
@@ -39,6 +37,7 @@ function main() {
 
   const solver = new ReachSolver(graph);
   const traffic = new HistoricalTrafficModel(graph);
+  const optimizer = new FacilityOptimizer(graph, solver, population, facilities);
 
   console.log("=== reach1s Milestone 2 Emergency Access Optimizer Benchmark ===");
   const layers: FacilityLayerId[] = ["hospitals", "fire_stations", "ambulances", "aeds"];
@@ -46,12 +45,9 @@ function main() {
   for (const layerId of layers) {
     const cfg = FACILITY_LAYERS[layerId];
     const list = facilities[layerId];
-    const base = computeBaselineAccess(graph, solver, list, population, layerId);
-    const opt = findOptimalSites(graph, solver, base, population, layerId);
-    const best = opt.sites[0];
-    const bestImpact = best
-      ? evaluateCandidateSite(graph, solver, base, population, best.node, layerId, undefined, true)
-      : null;
+    const base = optimizer.getBaseline(layerId);
+    const opt = optimizer.findOptimalSites(layerId);
+    const bestImpact = opt.topSiteImpact;
 
     console.log(`\n[${cfg.label}] ${list.length} existing facilities · SLA <= ${cfg.targetSec / 60} min`);
     console.log(
@@ -77,10 +73,9 @@ function main() {
     }
   }
 
-  // Check rush-hour impact on Hospital 15-min coverage
   const rushCosts = traffic.getEdgeCosts("evening-peak");
-  const baseMidday = computeBaselineAccess(graph, solver, facilities.hospitals, population, "hospitals", undefined, false);
-  const baseRush = computeBaselineAccess(graph, solver, facilities.hospitals, population, "hospitals", rushCosts, false);
+  const baseMidday = optimizer.getBaseline("hospitals", undefined, false);
+  const baseRush = optimizer.getBaseline("hospitals", rushCosts, false);
   console.log("\n--- Hospital 15-min Coverage: Midday vs 16:30 Evening Rush ---");
   console.log(
     `  Midday (12:00):       ${baseMidday.stats.coveragePct.toFixed(1)}% covered (${Math.round(baseMidday.stats.underservedPopulation).toLocaleString()} > 15 min)`,

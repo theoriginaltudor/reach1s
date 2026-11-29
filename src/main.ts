@@ -349,6 +349,7 @@ let spotShowAvoid = false; // Clean map by default; red tint already shows watch
 let spotInFlight = false;
 let queuedWork: { lat: number; lon: number } | null = null;
 let lastSpotHouses: ScoredHouse[] = [];
+const spotHousesById = new Map<string, ScoredHouse>();
 let lastSpotTotal = 0;
 let lastSpotDream = 0;
 let lastSpotRelaxedNote: string | null = null;
@@ -840,46 +841,9 @@ function ensureMapLayers(): void {
     const feat = e.features?.[0];
     if (!feat || feat.geometry.type !== "Point") return;
     e.originalEvent.stopPropagation();
-    const p = feat.properties as Record<string, unknown>;
-    const [lon, lat] = feat.geometry.coordinates;
-    const score = Number(p.score ?? 0);
-    showHousePopup({
-      house: {
-        id: String(p.id ?? ""),
-        p: Number(p.p ?? 0),
-        pm: Number(p.pm ?? 0),
-        m2: Number(p.m2 ?? 0),
-        lot: Number(p.lot ?? 0),
-        r: Number(p.r ?? 0),
-        y: Number(p.y ?? 0),
-        e: String(p.e ?? ""),
-        t: (Number(p.t) === 2 ? 2 : Number(p.t) === 1 ? 1 : 0) as 0 | 1 | 2,
-        a: String(p.a ?? ""),
-        k: String(p.k ?? ""),
-        kc: "",
-        lat,
-        lon,
-        u: 0,
-      },
-      score,
-      fitLabel: score >= 75 ? "Great fit" : score >= 58 ? "Good fit" : "Mixed",
-      commuteMode: (String(p.commuteMode ?? spotCommuteMode) as CommuteMode),
-      commuteMin: Number(p.commuteMin ?? 0),
-      commuteRelTier: (Number(p.relTier ?? 0) as TransitReliabilityTier),
-      bestSchoolName: String(p.schName ?? "") || null,
-      bestSchoolGpa: Number(p.schGpa ?? 0) || null,
-      bestSchoolRank: null,
-      bestSchoolType: Number(p.schType ?? -1) === 1 ? 1 : Number(p.schType ?? -1) === 0 ? 0 : null,
-      schoolTravelMin: Number(p.schMin ?? -1) >= 0 ? Number(p.schMin) : null,
-      hospitalMin: Number(p.hospMin ?? -1) >= 0 ? Number(p.hospMin) : null,
-      hospitalName: String(p.hospName ?? "") || null,
-      playgroundWalkMin: Number(p.playMin ?? -1) >= 0 ? Number(p.playMin) : null,
-      parkWalkMin: Number(p.parkMin ?? -1) >= 0 ? Number(p.parkMin) : null,
-      nearestAvoidKm: Number(p.avKm ?? 99),
-      nearestAvoidName: String(p.avName ?? ""),
-      muniMedDisp: Number(p.medDisp ?? 0) || null,
-      muniAvgWage: Number(p.avgWage ?? 0) || null,
-    });
+    const id = String((feat.properties as Record<string, unknown>)?.id ?? "");
+    const item = spotHousesById.get(id);
+    if (item) showHousePopup(item);
   });
 
   map.on("click", "spot-avoid-dots", (e) => {
@@ -1239,7 +1203,7 @@ function showNeighborhoodSnapshot(snap: NeighborhoodSnapshot): void {
     .addTo(map);
 }
 
-function buildSpotPayload(lat: number, lon: number) {
+function buildSpotQuery(lat: number, lon: number) {
   return {
     workLat: lat,
     workLon: lon,
@@ -1256,7 +1220,6 @@ function buildSpotPayload(lat: number, lon: number) {
     minAvoidKm: spotMinAvoidKm,
     includePrevention: spotIncludePrev,
     savedIds: [...savedHouseIds],
-    trafficProfileId: getEffectiveTrafficProfile(),
   };
 }
 
@@ -1280,7 +1243,8 @@ function requestSpotSpread(lat: number, lon: number, moveMarker = true): void {
   postWorker({
     type: "livability-spread",
     requestId: ++requestSeq,
-    ...buildSpotPayload(lat, lon),
+    query: buildSpotQuery(lat, lon),
+    trafficProfileId: getEffectiveTrafficProfile(),
   });
 }
 
@@ -1558,9 +1522,7 @@ function requestSchoolZones(): void {
     requestId: ++requestSeq,
     travelMode: schoolTravelMode,
     maxTimeSec: schoolMaxMin * 60,
-    schoolType: schoolTypeFilter,
-    rankBy: schoolRankBy,
-    tier: schoolTierFilter,
+    filter: { schoolType: schoolTypeFilter, rankBy: schoolRankBy, tier: schoolTierFilter },
     clipBbox: getViewportClipBbox(),
   });
 }
@@ -1588,9 +1550,7 @@ function requestSchoolHome(lat: number, lon: number, moveMarker = true): void {
     lon,
     travelMode: schoolTravelMode,
     maxTimeSec: schoolMaxMin * 60,
-    schoolType: schoolTypeFilter,
-    rankBy: schoolRankBy,
-    tier: schoolTierFilter,
+    filter: { schoolType: schoolTypeFilter, rankBy: schoolRankBy, tier: schoolTierFilter },
   });
 }
 
@@ -1735,9 +1695,14 @@ worker.onmessage = (event: MessageEvent<WorkerResponse>) => {
     metricsEl.hidden = false;
     renderLayerPills();
 
-    if (livabilityReady) {
-      postWorker({ type: "livability-static" });
+    cachedIncomeDataset = msg.incomeGeojson;
+    cachedAvoidDataset = msg.avoidAreas;
+    if (cachedIncomeDataset) {
+      setSourceData("spot-income", cachedIncomeDataset as unknown as GeoJSON.FeatureCollection);
     }
+    refreshAvoidLayers();
+    syncMapModeVisibility();
+
     if (appMode === "spot") {
       requestSpotSpread(currentWork.lat, currentWork.lon, true);
     } else if (appMode === "drive") {
@@ -1829,39 +1794,42 @@ worker.onmessage = (event: MessageEvent<WorkerResponse>) => {
   }
 
   if (msg.type === "m2-optimize") {
+    const opt = msg.result;
     m2FindBestBtn.disabled = false;
-    m2OptMsEl.textContent = `${msg.evaluatedCandidates} sites checked`;
-    renderRankedSites(msg.sites, 1);
-    if (msg.topSiteImpact) {
-      const top = msg.topSiteImpact;
+    m2OptMsEl.textContent = `${opt.evaluatedCandidates} sites checked`;
+    renderRankedSites(opt.sites, 1);
+    if (opt.topSiteImpact) {
+      const top = opt.topSiteImpact;
       currentCandidate = { lat: top.lat, lon: top.lon };
       candidateMarker.setLngLat([top.lon, top.lat]);
       if (!candidateMarkerAttached && appMode === "optimizer") {
         candidateMarker.addTo(map);
         candidateMarkerAttached = true;
       }
-      renderImpactCard(top, msg.elapsedMs);
+      renderImpactCard(top, opt.elapsedMs);
       map.easeTo({ center: [top.lon, top.lat], zoom: 9.0, padding: getEasePadding(), duration: 550 });
     }
     return;
   }
 
   if (msg.type === "schools-zones") {
-    setSourceData("schools-zones", msg.zonesGeojson as unknown as GeoJSON.FeatureCollection);
-    setSourceData("schools-points", msg.schoolsGeojson);
+    const res = msg.result;
+    setSourceData("schools-zones", res.zonesGeojson as unknown as GeoJSON.FeatureCollection);
+    setSourceData("schools-points", res.schoolsGeojson);
     syncMapModeVisibility();
     const modeWord = msg.travelMode === "walk" ? "walk" : "bike";
-    schoolZoneSummaryEl.textContent = `${msg.qualifyingCount.toLocaleString()} highlighted schools · ≤ ${Math.round(msg.maxTimeSec / 60)} min ${modeWord} zones`;
+    schoolZoneSummaryEl.textContent = `${res.qualifyingCount.toLocaleString()} highlighted schools · ≤ ${Math.round(msg.maxTimeSec / 60)} min ${modeWord} zones`;
     return;
   }
 
   if (msg.type === "schools-home") {
     schoolHomeInFlight = false;
+    const res = msg.result;
     setSourceData(
       "schools-home",
-      msg.homeGeojson ? (msg.homeGeojson as unknown as GeoJSON.FeatureCollection) : EMPTY_FC,
+      res.homeGeojson ? (res.homeGeojson as unknown as GeoJSON.FeatureCollection) : EMPTY_FC,
     );
-    renderReachableSchools(msg.reachable, msg.qualifyingReachableCount);
+    renderReachableSchools(res.reachable, res.qualifyingReachableCount);
     if (queuedSchoolHome && appMode === "schools") {
       const next = queuedSchoolHome;
       queuedSchoolHome = null;
@@ -1870,21 +1838,11 @@ worker.onmessage = (event: MessageEvent<WorkerResponse>) => {
     return;
   }
 
-  if (msg.type === "livability-static") {
-    cachedIncomeDataset = msg.incomeGeojson;
-    cachedAvoidDataset = msg.avoidAreas;
-    if (cachedIncomeDataset) {
-      setSourceData("spot-income", cachedIncomeDataset as unknown as GeoJSON.FeatureCollection);
-    }
-    refreshAvoidLayers();
-    syncMapModeVisibility();
-    return;
-  }
-
   if (msg.type === "livability-spread") {
     spotInFlight = false;
-    if (msg.raster) {
-      const { width, height, rgba, bounds } = msg.raster;
+    const res = msg.result;
+    if (res.raster) {
+      const { width, height, rgba, bounds } = res.raster;
       spotCanvas.width = width;
       spotCanvas.height = height;
       const ctx = spotCanvas.getContext("2d");
@@ -1902,11 +1860,22 @@ worker.onmessage = (event: MessageEvent<WorkerResponse>) => {
     }
     setSourceData(
       "spot-rings",
-      msg.commuteRings ? (msg.commuteRings as unknown as GeoJSON.FeatureCollection) : EMPTY_FC,
+      res.commuteRings ? (res.commuteRings as unknown as GeoJSON.FeatureCollection) : EMPTY_FC,
     );
-    setSourceData("spot-houses", msg.housesGeojson);
+    spotHousesById.clear();
+    for (const item of res.topHouses) {
+      spotHousesById.set(item.house.id, item);
+    }
+    setSourceData("spot-houses", {
+      type: "FeatureCollection",
+      features: res.topHouses.slice(0, 260).map((item) => ({
+        type: "Feature",
+        properties: { id: item.house.id, score: item.score },
+        geometry: { type: "Point", coordinates: [item.house.lon, item.house.lat] },
+      })),
+    });
     spotVisibleLimit = 35;
-    renderSpotHouses(msg.topHouses, msg.matchingHouseCount, msg.dreamHouseCount, msg.relaxedNote);
+    renderSpotHouses(res.topHouses, res.matchingHouseCount, res.dreamHouseCount, res.relaxedNote);
     if (queuedWork && appMode === "spot") {
       const next = queuedWork;
       queuedWork = null;
@@ -1954,7 +1923,8 @@ map.on("click", (e) => {
       type: "livability-inspect",
       lat: e.lngLat.lat,
       lon: e.lngLat.lng,
-      ...buildSpotPayload(currentWork.lat, currentWork.lon),
+      query: buildSpotQuery(currentWork.lat, currentWork.lon),
+      trafficProfileId: getEffectiveTrafficProfile(),
     });
   } else if (appMode === "drive") {
     clearActivePreset();
