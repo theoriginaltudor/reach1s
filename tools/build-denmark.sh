@@ -58,3 +58,8 @@ if [[ -f "$ROOT_DIR/tools/build-livability.py" ]]; then
   echo "[build-denmark] Building income, official list & live house offers datasets..."
   python3 "$ROOT_DIR/tools/build-livability.py"
 fi
+
+if [[ -f "$ROOT_DIR/tools/gtfs2transit.py" ]]; then
+  echo "[build-denmark] Building Rejseplanen GTFS nationwide transit RAPTOR timetable..."
+  python3 "$ROOT_DIR/tools/gtfs2transit.py"
+fi

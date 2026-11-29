@@ -8,7 +8,7 @@
 //  6) Watch-List Avoidance (Dec 2025 official lists) & 2025 Danmarks Statistik Median Income
 
 import { snapToNearestNode, type RoadGraph, type SnapResult } from "./format.ts";
-import { ReachSolver } from "./solver.ts";
+import { ReachSolver, type ReachResult } from "./solver.ts";
 import { buildIsochroneContours, type IsochroneCollection } from "./contour.ts";
 import type { FacilityPoint } from "./optimizer.ts";
 import {
@@ -18,6 +18,11 @@ import {
   type SchoolTypeFilter,
   type SchoolTierFilter,
 } from "./schools.ts";
+import {
+  TransitEngine,
+  type CommuteMode,
+  type TransitReliabilityTier,
+} from "./transit.ts";
 
 export const RGRN_MAGIC = 0x4e524752; // "RGRN"
 
@@ -123,6 +128,7 @@ export interface HousesDataset {
 export interface LivabilityQuery {
   workLat: number;
   workLon: number;
+  commuteMode?: CommuteMode; // car | transit | bike_transit (default "car")
   maxCommuteMin: number; // e.g. 20, 30, 45, 60 (default 30)
   maxBudgetDkk: number; // default 4_500_000
   homeType: HomeTypeFilter; // all | house | apartment
@@ -141,7 +147,9 @@ export interface LivabilityQuery {
 export interface NeighborhoodSnapshot {
   lat: number;
   lon: number;
+  commuteMode: CommuteMode;
   commuteMin: number | null;
+  commuteRelTier: TransitReliabilityTier;
   schoolName: string | null;
   schoolGpa: number | null;
   schoolType: 0 | 1 | null;
@@ -165,7 +173,9 @@ export interface ScoredHouse {
   house: HouseRecord;
   score: number; // 0..100 Family Fit
   fitLabel: "Great fit" | "Good fit" | "Mixed";
+  commuteMode: CommuteMode;
   commuteMin: number;
+  commuteRelTier: TransitReliabilityTier;
   bestSchoolName: string | null;
   bestSchoolGpa: number | null;
   bestSchoolRank: number | null;
@@ -275,6 +285,7 @@ export class LivabilityEngine {
   private readonly graph: RoadGraph;
   private readonly workSolver: ReachSolver;
   private readonly schoolEngine: SchoolReachEngine;
+  private readonly transitEngine: TransitEngine | null;
   private readonly schools: readonly SchoolRecord[];
   private readonly houses: readonly HouseRecord[];
   private readonly avoidAreas: readonly AvoidArea[];
@@ -289,6 +300,9 @@ export class LivabilityEngine {
     timeSec: Float32Array;
     hospIdx: Int16Array;
   } | null = null;
+  private lastSpreadReach: ReachResult | null = null;
+  private lastSpreadRelTier: Uint8Array | null = null;
+  private lastSpreadMode: CommuteMode = "car";
 
   constructor(
     graph: RoadGraph,
@@ -299,10 +313,12 @@ export class LivabilityEngine {
     income: IncomeDataset | null,
     hospitals: readonly FacilityPoint[] = [],
     green: GreenProximityData | null = null,
+    transitEngine: TransitEngine | null = null,
   ) {
     this.graph = graph;
     this.workSolver = new ReachSolver(graph);
     this.schoolEngine = schoolEngine;
+    this.transitEngine = transitEngine;
     this.schools = schools;
     this.houses = houses;
     this.avoidAreas = avoidAreas;
@@ -536,11 +552,42 @@ export class LivabilityEngine {
       };
     }
 
+    const commuteMode: CommuteMode =
+      query.commuteMode && query.commuteMode !== "car" && this.transitEngine
+        ? query.commuteMode
+        : "car";
     const maxCommuteSec = query.maxCommuteMin * 60;
-    const reach = this.workSolver.solve([{ node: snap.node }], {
-      maxTimeSec: maxCommuteSec,
-      edgeCost: query.edgeCost,
-    });
+
+    const solveCommute = (
+      capSec: number,
+    ): { reach: ReachResult; nodeRelTier: Uint8Array | null } => {
+      if (commuteMode === "car" || !this.transitEngine) {
+        const r = this.workSolver.solve([{ node: snap.node }], {
+          maxTimeSec: capSec,
+          edgeCost: query.edgeCost,
+        });
+        return { reach: r, nodeRelTier: null };
+      }
+      const tr = this.transitEngine.solveCommuteSpread(
+        query.workLat,
+        query.workLon,
+        capSec,
+        commuteMode,
+      );
+      if (!tr) {
+        const r = this.workSolver.solve([{ node: snap.node }], {
+          maxTimeSec: capSec,
+          edgeCost: query.edgeCost,
+        });
+        return { reach: r, nodeRelTier: null };
+      }
+      return { reach: tr.reach, nodeRelTier: tr.nodeRelTier };
+    };
+
+    const primarySolve = solveCommute(maxCommuteSec);
+    const reach = primarySolve.reach;
+    let activeReach: ReachResult = reach;
+    let activeRelTier: Uint8Array | null = primarySolve.nodeRelTier;
     const solveMs = reach.elapsedMs;
 
     const schoolField = this.getTopSchoolField(query);
@@ -573,9 +620,16 @@ export class LivabilityEngine {
       if (lo > maxLon) maxLon = lo;
     }
 
+    if (!Number.isFinite(minLat)) {
+      minLat = query.workLat - 0.01;
+      maxLat = query.workLat + 0.01;
+      minLon = query.workLon - 0.015;
+      maxLon = query.workLon + 0.015;
+    }
+
     const midLat = 0.5 * (minLat + maxLat);
     const metersPerDegLon = METERS_PER_DEG_LAT * Math.cos((midLat * Math.PI) / 180);
-    const maxOffRoadM = 1100;
+    const maxOffRoadM = commuteMode === "transit" ? 550 : 1100;
     const padLat = (maxOffRoadM + 600) / METERS_PER_DEG_LAT;
     const padLon = (maxOffRoadM + 600) / metersPerDegLon;
     minLat -= padLat;
@@ -655,7 +709,7 @@ export class LivabilityEngine {
     }
 
     // Two-pass Chamfer propagation
-    const offRoadSpeedMps = 12 / 3.6;
+    const offRoadSpeedMps = (commuteMode === "transit" ? 4.8 : 12) / 3.6;
     const schOffRoadMps = (query.schoolMode === "walk" ? 4.8 : 13.0) / 3.6;
     const schMaxOffM = query.schoolMode === "walk" ? 320 : 650;
 
@@ -950,7 +1004,8 @@ export class LivabilityEngine {
     const schoolIdxArr = schoolField.schoolIdx;
 
     const collectCandidates = (
-      reachData: ReturnType<ReachSolver["solve"]>,
+      reachData: ReachResult,
+      relTierArr: Uint8Array | null,
       commCapSec: number,
       minRoomsFloor: number,
       homeTypeFilter: HomeTypeFilter,
@@ -974,6 +1029,7 @@ export class LivabilityEngine {
 
         const commSec = dDs * rInvScale;
         const commMin = commSec / 60;
+        const relTier = (relTierArr ? relTierArr[h.u] : 0) as TransitReliabilityTier;
         const schSec = schoolTime[h.u];
         const hasTopSchool = schSec <= schoolMaxSec;
         const sIdx = hasTopSchool ? schoolIdxArr[h.u] : -1;
@@ -1033,7 +1089,9 @@ export class LivabilityEngine {
           house: h,
           score: score100,
           fitLabel,
+          commuteMode,
           commuteMin: commMin,
+          commuteRelTier: relTier,
           bestSchoolName: matchedSch ? matchedSch.n : null,
           bestSchoolGpa: matchedSch ? matchedSch.g : null,
           bestSchoolRank: matchedSch ? matchedSch.rg : null,
@@ -1054,6 +1112,7 @@ export class LivabilityEngine {
 
     let { list: candidates, dreamCount: dreamHouseCount } = collectCandidates(
       reach,
+      primarySolve.nodeRelTier,
       maxCommuteSec,
       query.minRooms,
       query.homeType,
@@ -1071,7 +1130,14 @@ export class LivabilityEngine {
       // Step 1: Relax rooms & size first (keep commute & homeType & budget)
       if (query.minRooms > 0) {
         const relaxedRooms = Math.max(0, query.minRooms - 1);
-        const step1 = collectCandidates(reach, maxCommuteSec, relaxedRooms, query.homeType, true);
+        const step1 = collectCandidates(
+          reach,
+          primarySolve.nodeRelTier,
+          maxCommuteSec,
+          relaxedRooms,
+          query.homeType,
+          true,
+        );
         if (step1.list.length >= 3 && (step1.dreamCount > 0 || dreamHouseCount === 0)) {
           candidates = step1.list;
           dreamHouseCount = step1.dreamCount;
@@ -1081,20 +1147,27 @@ export class LivabilityEngine {
 
       // Step 2: Still < 3 viable matches (or 0 near top schools)? Extend Work commute up to 60 min!
       if ((candidates.length < 3 || dreamHouseCount === 0) && query.maxCommuteMin < 60) {
-        const extReach = this.workSolver.solve([{ node: snap.node }], {
-          maxTimeSec: 3600,
-          edgeCost: query.edgeCost,
-        });
+        const extSolve = solveCommute(3600);
+        const extReach = extSolve.reach;
+        activeReach = extReach;
+        activeRelTier = extSolve.nodeRelTier;
         // Try requested rooms first within 60m, then relaxed rooms within 60m
-        let step2 = collectCandidates(extReach, 3600, query.minRooms, query.homeType, true);
+        let step2 = collectCandidates(
+          extReach,
+          extSolve.nodeRelTier,
+          3600,
+          query.minRooms,
+          query.homeType,
+          true,
+        );
         let relaxedParts = ["commute up to 60 min"];
         if (step2.list.length < 3 && query.minRooms > 0) {
-          step2 = collectCandidates(extReach, 3600, 0, query.homeType, true);
+          step2 = collectCandidates(extReach, extSolve.nodeRelTier, 3600, 0, query.homeType, true);
           relaxedParts = ["commute up to 60 min", "room/size limits"];
         }
         // Step 3: If still < 3 and user restricted to House or Apartment only, include both within 60m
         if (step2.list.length < 3 && query.homeType !== "all") {
-          step2 = collectCandidates(extReach, 3600, 0, "all", true);
+          step2 = collectCandidates(extReach, extSolve.nodeRelTier, 3600, 0, "all", true);
           relaxedParts = ["commute up to 60 min", "rooms", "home type"];
         }
         if (step2.list.length > candidates.length || step2.dreamCount > dreamHouseCount) {
@@ -1104,7 +1177,14 @@ export class LivabilityEngine {
         }
       } else if (candidates.length < 3 && query.homeType !== "all") {
         // Already at 60m commute: relax homeType & rooms while keeping budget hard
-        const step3 = collectCandidates(reach, maxCommuteSec, 0, "all", true);
+        const step3 = collectCandidates(
+          reach,
+          primarySolve.nodeRelTier,
+          maxCommuteSec,
+          0,
+          "all",
+          true,
+        );
         if (step3.list.length > candidates.length) {
           candidates = step3.list;
           dreamHouseCount = step3.dreamCount;
@@ -1112,6 +1192,11 @@ export class LivabilityEngine {
         }
       }
     }
+
+    // Store active reach & reliability tier for instant (<0.5ms) click-to-inspect!
+    this.lastSpreadReach = activeReach;
+    this.lastSpreadRelTier = activeRelTier;
+    this.lastSpreadMode = commuteMode;
 
     if (query.sortBy === "price") {
       candidates.sort((a, b) => a.house.p - b.house.p || b.score - a.score);
@@ -1152,7 +1237,9 @@ export class LivabilityEngine {
           k: item.house.k,
           score: item.score,
           fitLabel: item.fitLabel,
+          commuteMode: item.commuteMode,
           commuteMin: Number(item.commuteMin.toFixed(1)),
+          relTier: item.commuteRelTier,
           schMin: item.schoolTravelMin !== null ? Number(item.schoolTravelMin.toFixed(1)) : -1,
           schName: item.bestSchoolName ?? "",
           schGpa: item.bestSchoolGpa ?? 0,
@@ -1202,9 +1289,20 @@ export class LivabilityEngine {
     if (!snap) return null;
     const u = snap.node;
 
-    const commSec = this.workSolver.getTimeSec(u);
+    const activeReach = this.lastSpreadReach;
+    const commuteMode = this.lastSpreadMode;
+    let commSec = Infinity;
+    let commuteRelTier: TransitReliabilityTier = 0;
+    if (activeReach && activeReach.visitedGen[u] === activeReach.generation) {
+      commSec = activeReach.dist[u] / activeReach.costUnitScale;
+      if (this.lastSpreadRelTier) {
+        commuteRelTier = this.lastSpreadRelTier[u] as TransitReliabilityTier;
+      }
+    } else if (commuteMode === "car") {
+      commSec = this.workSolver.getTimeSec(u);
+    }
     const maxCommuteSec = query.maxCommuteMin * 60;
-    const commuteMin = Number.isFinite(commSec) && commSec <= maxCommuteSec ? commSec / 60 : null;
+    const commuteMin = Number.isFinite(commSec) && commSec <= Math.max(maxCommuteSec, 3600) ? commSec / 60 : null;
 
     const schField = this.getTopSchoolField(query);
     const schSec = schField.timeSec[u];
@@ -1277,7 +1375,9 @@ export class LivabilityEngine {
     return {
       lat,
       lon,
+      commuteMode,
       commuteMin,
+      commuteRelTier,
       schoolName: sch ? sch.n : null,
       schoolGpa: sch ? sch.g : null,
       schoolType: sch ? sch.t : null,

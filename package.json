@@ -10,11 +10,13 @@
     "data:denmark": "bash tools/build-denmark.sh",
     "data:schools": "python3 tools/build-schools.py",
     "data:livability": "python3 tools/build-livability.py",
+    "data:transit": "python3 tools/gtfs2transit.py",
     "bench": "tsx scripts/benchmark.ts",
     "bench:m2": "tsx scripts/benchmark-m2.ts",
     "bench:schools": "tsx scripts/benchmark-schools.ts",
     "bench:spot": "tsx scripts/benchmark-livability.ts",
-    "verify:accuracy": "tsx scripts/verify-accuracy.ts"
+    "verify:accuracy": "tsx scripts/verify-accuracy.ts",
+    "verify:transit": "tsx scripts/verify-transit.ts"
   },
   "dependencies": {
     "maplibre-gl": "^5.3.0"

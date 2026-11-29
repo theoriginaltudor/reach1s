@@ -103,6 +103,13 @@
             <div class="work-suggestions" id="work-suggestions" hidden></div>
           </div>
 
+          <!-- 1b. Commute Mode (Car · Transit · Bike + Train) -->
+          <div class="seg-group" id="spot-commute-mode-group" role="group" aria-label="Commute mode">
+            <button type="button" class="seg-btn active" data-cmode="car">Car</button>
+            <button type="button" class="seg-btn" data-cmode="transit">Transit</button>
+            <button type="button" class="seg-btn" data-cmode="bike_transit">Bike + Train</button>
+          </div>
+
           <!-- 2. Max Budget Slider (Default: 4.5M DKK) -->
           <div class="budget-block">
             <div class="budget-head">
@@ -135,7 +142,7 @@
           <!-- Collapsible Customize & Map Layers Drawer (Closed by Default!) -->
           <div class="customize-drawer" id="spot-filters-drawer" hidden>
             <div class="drawer-field">
-              <span class="field-label">Max drive to work</span>
+              <span class="field-label" id="spot-commute-label">Max drive to work</span>
               <div class="seg-group" id="spot-commute-group">
                 <button type="button" class="seg-btn" data-cmin="20">20 min</button>
                 <button type="button" class="seg-btn active" data-cmin="30">30 min</button>
@@ -144,7 +151,7 @@
               </div>
             </div>
 
-            <div class="drawer-field">
+            <div class="drawer-field" id="spot-traffic-field">
               <span class="field-label">Commute traffic</span>
               <div class="seg-group" id="spot-traffic-group">
                 <button type="button" class="seg-btn active" data-tprof="morning-peak">08:00 Rush</button>

@@ -298,6 +298,22 @@ export class SchoolReachEngine {
     this.homeSolver = new ReachSolver(built.graph);
   }
 
+  /** Expose the shared symmetric Walk/Bike graph & costs for TransitEngine first/last mile. */
+  getActiveMobilityAssets(): {
+    graph: RoadGraph;
+    walkCost: Uint16Array;
+    walkBlocked: Uint8Array;
+    bikeCost: Uint16Array;
+  } {
+    this.ensureBuilt();
+    return {
+      graph: this.activeGraph!,
+      walkCost: this.walkCost!,
+      walkBlocked: this.walkBlocked!,
+      bikeCost: this.bikeCost!,
+    };
+  }
+
   private getModeParams(mode: SchoolTravelMode) {
     this.ensureBuilt();
     return mode === "walk"

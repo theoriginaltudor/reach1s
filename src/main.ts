@@ -23,6 +23,7 @@ import type {
   NeighborhoodSnapshot,
   ScoredHouse,
 } from "./engine/livability.ts";
+import type { CommuteMode, TransitReliabilityTier } from "./engine/transit.ts";
 import type { WorkerRequest, WorkerResponse } from "./worker/reach.worker.ts";
 
 const GRAPH_URL = "/data/denmark-car.bin";
@@ -33,6 +34,7 @@ const INCOME_URL = "/data/denmark-income.geojson";
 const AVOID_URL = "/data/denmark-avoid-areas.json";
 const HOUSES_URL = "/data/denmark-houses.json";
 const GREEN_URL = "/data/denmark-green.bin";
+const TRANSIT_URL = "/data/denmark-transit.bin";
 const THRESHOLDS_SEC = [900, 1800, 2700, 3600];
 
 type AppMode = "spot" | "schools" | "drive" | "optimizer";
@@ -174,6 +176,7 @@ const trafficPanelEl = document.getElementById("traffic-panel")!;
 // Family Home Finder DOM
 const workSearchInput = document.getElementById("work-search-input") as HTMLInputElement;
 const workSuggestionsEl = document.getElementById("work-suggestions")!;
+const spotCommuteModeGroupEl = document.getElementById("spot-commute-mode-group")!;
 const spotBudgetSlider = document.getElementById("spot-budget-slider") as HTMLInputElement;
 const spotBudgetValEl = document.getElementById("spot-budget-val")!;
 const spotHomeTypeGroupEl = document.getElementById("spot-hometype-group")!;
@@ -181,7 +184,9 @@ const spotFiltersToggleBtn = document.getElementById("spot-filters-toggle")!;
 const spotFiltersCaretEl = document.getElementById("spot-filters-caret")!;
 const spotActiveSummaryEl = document.getElementById("spot-active-summary")!;
 const spotFiltersDrawerEl = document.getElementById("spot-filters-drawer")!;
+const spotCommuteLabelEl = document.getElementById("spot-commute-label")!;
 const spotCommuteGroupEl = document.getElementById("spot-commute-group")!;
+const spotTrafficFieldEl = document.getElementById("spot-traffic-field")!;
 const spotTrafficGroupEl = document.getElementById("spot-traffic-group")!;
 const spotRoomsGroupEl = document.getElementById("spot-rooms-group")!;
 const spotSchModeGroupEl = document.getElementById("spot-schmode-group")!;
@@ -327,6 +332,7 @@ let schoolHomeInFlight = false;
 
 // Family Home Finder state (Sensible family defaults: 4.5M DKK, 30m rush, 3+ rooms, Bike 10m school, clean map)
 let currentWork = { lat: 55.6761, lon: 12.5683 };
+let spotCommuteMode: CommuteMode = "car";
 let spotMaxCommuteMin = 30;
 let spotMaxBudgetDkk = 4_500_000;
 let spotHomeType: HomeTypeFilter = "all";
@@ -390,18 +396,53 @@ function persistSaved(): void {
   }
 }
 
+function reliabilityInfo(tier: TransitReliabilityTier): {
+  short: string;
+  detail: string;
+  cls: string;
+} | null {
+  if (tier === 3) {
+    return { short: "Reliable", detail: "Reliable (Metro / S-tog)", cls: "rel-high" };
+  }
+  if (tier === 2) {
+    return { short: "Usually on time", detail: "Usually on time (Bus / Letbane)", cls: "rel-mid" };
+  }
+  if (tier === 1) {
+    return { short: "Delays common", detail: "Delays common (DSB Regional / IC)", cls: "rel-low" };
+  }
+  return null;
+}
+
+function commuteModeWord(mode: CommuteMode): string {
+  return mode === "transit" ? "transit" : mode === "bike_transit" ? "bike+train" : "drive";
+}
+
 function syncCustomizeSummary(): void {
-  const trMap: Record<TrafficProfileId, string> = {
-    "morning-peak": "08:00 rush",
-    midday: "midday",
-    "evening-peak": "16:30 rush",
-    evening: "evening",
-    "free-flow": "no traffic",
-  };
-  const trLbl = trMap[getEffectiveTrafficProfile()];
+  const isTransit = spotCommuteMode !== "car";
+  spotTrafficFieldEl.hidden = isTransit;
+  spotCommuteLabelEl.textContent =
+    spotCommuteMode === "transit"
+      ? "Max transit to work"
+      : spotCommuteMode === "bike_transit"
+        ? "Max bike + train to work"
+        : "Max drive to work";
+
   const schLbl = spotSchoolMode === "walk" ? "Walk 10m school" : "Bike 10m school";
   const roomLbl = spotMinRooms > 0 ? `${spotMinRooms}+ rooms` : "any size";
-  spotActiveSummaryEl.textContent = `${spotMaxCommuteMin}m ${trLbl} · ${schLbl} · ${roomLbl}`;
+  if (isTransit) {
+    const modeLbl = spotCommuteMode === "transit" ? "transit" : "bike+train";
+    spotActiveSummaryEl.textContent = `${spotMaxCommuteMin}m ${modeLbl} · ${schLbl} · ${roomLbl}`;
+  } else {
+    const trMap: Record<TrafficProfileId, string> = {
+      "morning-peak": "08:00 rush",
+      midday: "midday",
+      "evening-peak": "16:30 rush",
+      evening: "evening",
+      "free-flow": "no traffic",
+    };
+    const trLbl = trMap[getEffectiveTrafficProfile()];
+    spotActiveSummaryEl.textContent = `${spotMaxCommuteMin}m ${trLbl} · ${schLbl} · ${roomLbl}`;
+  }
 }
 
 function ensureMapLayers(): void {
@@ -822,7 +863,9 @@ function ensureMapLayers(): void {
       },
       score,
       fitLabel: score >= 75 ? "Great fit" : score >= 58 ? "Good fit" : "Mixed",
+      commuteMode: (String(p.commuteMode ?? spotCommuteMode) as CommuteMode),
       commuteMin: Number(p.commuteMin ?? 0),
+      commuteRelTier: (Number(p.relTier ?? 0) as TransitReliabilityTier),
       bestSchoolName: String(p.schName ?? "") || null,
       bestSchoolGpa: Number(p.schGpa ?? 0) || null,
       bestSchoolRank: null,
@@ -1076,6 +1119,10 @@ function showHousePopup(item: ScoredHouse): void {
   const boligUrl = `https://www.boligsiden.dk/adresse/${encodeURIComponent(h.id)}`;
   const fitCls = item.score >= 75 ? "pos" : item.score >= 58 ? "gold" : "";
   const isSaved = savedHouseIds.has(h.id);
+  const rel = item.commuteMode !== "car" ? reliabilityInfo(item.commuteRelTier) : null;
+  const transitRow = rel
+    ? `<strong>Commute:</strong> Weekday AM + PM avg (${commuteModeWord(item.commuteMode)}) <span class="rel-tag ${rel.cls}">${rel.detail}</span>`
+    : "";
 
   const container = document.createElement("div");
   container.innerHTML = `
@@ -1087,6 +1134,7 @@ function showHousePopup(item: ScoredHouse): void {
       <div class="sp-stat"><span class="sp-stat-lbl">To ER</span><span class="sp-stat-val">${item.hospitalMin !== null ? `${Math.round(item.hospitalMin)} min` : "30+m"}</span></div>
     </div>
     <div class="sp-rows">
+      ${transitRow ? `<span>${transitRow}</span>` : ""}
       <span>${schRow}</span>
       <span>${erRow}</span>
       ${greenRow ? `<span>${greenRow}</span>` : ""}
@@ -1129,8 +1177,16 @@ function showNeighborhoodSnapshot(snap: NeighborhoodSnapshot): void {
   const schKindTag =
     snap.schoolType === 0 ? "Public" : snap.schoolType === 1 ? "Private" : "";
   const fitCls = snap.score >= 75 ? "pos" : snap.score >= 58 ? "gold" : "neg";
+  const cWord = commuteModeWord(snap.commuteMode);
   const commStr =
-    snap.commuteMin !== null ? `${Math.round(snap.commuteMin)} min drive` : `Over ${spotMaxCommuteMin} min`;
+    snap.commuteMin !== null ? `${Math.round(snap.commuteMin)} min ${cWord}` : `Over ${spotMaxCommuteMin} min`;
+  const rel =
+    snap.commuteMode !== "car" && snap.commuteMin !== null
+      ? reliabilityInfo(snap.commuteRelTier)
+      : null;
+  const transitRow = rel
+    ? `<strong>Transit:</strong> Weekday AM + PM avg <span class="rel-tag ${rel.cls}">${rel.detail}</span>`
+    : "";
   const schStr = snap.schoolName
     ? `${escapeHtml(snap.schoolName)}${schKindTag ? ` (${schKindTag})` : ""} · GPA ${snap.schoolGpa?.toFixed(1)}, ${Math.round(snap.schoolTravelMin ?? 0)} min ${schModeLbl}`
     : `No top-ranked school within 10 min ${schModeLbl}`;
@@ -1158,6 +1214,7 @@ function showNeighborhoodSnapshot(snap: NeighborhoodSnapshot): void {
       <div class="sp-stat"><span class="sp-stat-lbl">To ER</span><span class="sp-stat-val">${snap.hospitalMin !== null ? `${Math.round(snap.hospitalMin)} min` : "30+m"}</span></div>
     </div>
     <div class="sp-rows">
+      ${transitRow ? `<span>${transitRow}</span>` : ""}
       <span><strong>School:</strong> ${schStr}</span>
       <span><strong>Nearest ER:</strong> ${erStr}</span>
       ${greenParts.length ? `<span><strong>Parks &amp; Play:</strong> ${greenParts.join(" · ")}</span>` : ""}
@@ -1186,6 +1243,7 @@ function buildSpotPayload(lat: number, lon: number) {
   return {
     workLat: lat,
     workLon: lon,
+    commuteMode: spotCommuteMode,
     maxCommuteMin: spotMaxCommuteMin,
     maxBudgetDkk: spotMaxBudgetDkk,
     homeType: spotHomeType,
@@ -1309,7 +1367,16 @@ function renderSpotHouses(
     card.setAttribute("role", "button");
 
     const chips: string[] = [];
-    chips.push(`<span class="info-chip good">${Math.round(item.commuteMin)}m to work</span>`);
+    if (item.commuteMode === "car") {
+      chips.push(`<span class="info-chip good">${Math.round(item.commuteMin)}m to work</span>`);
+    } else {
+      const mWord = item.commuteMode === "bike_transit" ? "bike+train" : "transit";
+      chips.push(`<span class="info-chip good">${Math.round(item.commuteMin)}m ${mWord}</span>`);
+      const rel = reliabilityInfo(item.commuteRelTier);
+      if (rel) {
+        chips.push(`<span class="info-chip ${rel.cls}">${rel.short}</span>`);
+      }
+    }
     if (item.bestSchoolName) {
       chips.push(
         `<span class="info-chip good">${Math.round(item.schoolTravelMin ?? 0)}m ${schModeLbl} · ${escapeHtml(item.bestSchoolName)} (${item.bestSchoolGpa?.toFixed(1)})</span>`,
@@ -2134,6 +2201,9 @@ function bindSpotSeg(
   });
 }
 
+bindSpotSeg(spotCommuteModeGroupEl, "cmode", (v) => {
+  spotCommuteMode = v as CommuteMode;
+});
 bindSpotSeg(spotHomeTypeGroupEl, "htype", (v) => {
   spotHomeType = v as HomeTypeFilter;
 });
@@ -2370,4 +2440,5 @@ postWorker({
   avoidUrl: AVOID_URL,
   housesUrl: HOUSES_URL,
   greenUrl: GREEN_URL,
+  transitUrl: TRANSIT_URL,
 });

@@ -3,6 +3,8 @@ import { resolve } from "node:path";
 import {
   parseRchGraph,
   parseGreenBin,
+  parseTransitBin,
+  TransitEngine,
   HistoricalTrafficModel,
   SchoolReachEngine,
   LivabilityEngine,
@@ -22,6 +24,10 @@ const green = parseGreenBin(
   greenBuf.buffer.slice(greenBuf.byteOffset, greenBuf.byteOffset + greenBuf.byteLength),
   graph.nodeCount,
 );
+const transitBuf = readFileSync(resolve("data/denmark-transit.bin"));
+const transitGraph = parseTransitBin(
+  transitBuf.buffer.slice(transitBuf.byteOffset, transitBuf.byteOffset + transitBuf.byteLength),
+);
 const traffic = new HistoricalTrafficModel(graph);
 const schools: SchoolsDataset = JSON.parse(readFileSync(resolve("data/denmark-schools.json"), "utf-8"));
 const houses: HousesDataset = JSON.parse(readFileSync(resolve("data/denmark-houses.json"), "utf-8"));
@@ -30,6 +36,7 @@ const income: IncomeDataset = JSON.parse(readFileSync(resolve("data/denmark-inco
 const facilities: FacilitiesDataset = JSON.parse(readFileSync(resolve("data/denmark-facilities.json"), "utf-8"));
 
 const schoolEngine = new SchoolReachEngine(graph);
+const transitEngine = new TransitEngine(graph, schoolEngine, transitGraph);
 const livability = new LivabilityEngine(
   graph,
   schoolEngine,
@@ -39,6 +46,7 @@ const livability = new LivabilityEngine(
   income,
   facilities.hospitals,
   green,
+  transitEngine,
 );
 
 const edgeCost = traffic.getEdgeCosts("morning-peak");
@@ -108,4 +116,35 @@ for (const h of tight.topHouses.slice(0, 3)) {
   console.log(
     `    ${h.fitLabel} (${h.score}) | ${(h.house.p / 1e6).toFixed(2)}M ${kind} ${h.house.m2}m² ${h.house.r}r | ${Math.round(h.commuteMin)}m work | ${h.bestSchoolName ?? "—"} (${h.bestSchoolGpa?.toFixed(1) ?? "—"}, ${Math.round(h.schoolTravelMin ?? 0)}m bike) | ${h.house.a}`,
   );
+}
+
+// Test Transit & Bike+Train modes end-to-end inside LivabilityEngine
+const relLbl = (t: number) => (t === 3 ? "Reliable" : t === 2 ? "Usually on time" : t === 1 ? "Delays common" : "—");
+for (const mode of ["transit", "bike_transit"] as const) {
+  const trRes = livability.computePerfectSpotSpread({
+    workLat: 55.6761,
+    workLon: 12.5683,
+    commuteMode: mode,
+    maxCommuteMin: 45,
+    maxBudgetDkk: 4_500_000,
+    homeType: "all",
+    minRooms: 3,
+    sortBy: "fit",
+    schoolMode: "bike",
+    schoolMaxMin: 10,
+    schoolType: "all",
+    schoolTier: "top25",
+    minAvoidKm: 2.5,
+    includePrevention: true,
+    edgeCost,
+  });
+  console.log(
+    `\n[CPH Center · ${mode} · 45m AM+PM avg · ≤4.5M · 3+r] total ${trRes.totalMs.toFixed(1)} ms (solve ${trRes.solveMs.toFixed(1)} ms + raster ${trRes.rasterMs.toFixed(1)} ms) | ${trRes.dreamHouseCount} great / ${trRes.matchingHouseCount} homes`,
+  );
+  for (const h of trRes.topHouses.slice(0, 4)) {
+    const kind = h.house.t === 2 ? "Apt  " : h.house.t === 1 ? "Townh" : "House";
+    console.log(
+      `    ${h.fitLabel} (${h.score}) | ${(h.house.p / 1e6).toFixed(2)}M ${kind} ${h.house.m2}m² ${h.house.r}r | ${Math.round(h.commuteMin)}m ${mode} [${relLbl(h.commuteRelTier)}] | ${h.bestSchoolName ?? "—"} | ${h.house.a}`,
+    );
+  }
 }

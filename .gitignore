@@ -2,6 +2,7 @@ node_modules/
 dist/
 .vite/
 data/*.osm.pbf
+data/*.zip
 data/*.bin
 data/*.json
 data/*.geojson

@@ -488,6 +488,10 @@ body,
   gap: 2px;
 }
 
+.drawer-field[hidden] {
+  display: none;
+}
+
 .drawer-check {
   margin-top: 6px;
 }
@@ -715,6 +719,48 @@ body,
 .info-chip.good {
   color: #a7f3d0;
   border-color: rgba(52, 211, 153, 0.25);
+}
+
+.info-chip.rel-high {
+  color: #6ee7b7;
+  background: rgba(6, 78, 59, 0.45);
+  border-color: rgba(52, 211, 153, 0.34);
+}
+
+.info-chip.rel-mid {
+  color: #cbd5e1;
+  background: rgba(30, 41, 59, 0.72);
+  border-color: rgba(148, 163, 184, 0.25);
+}
+
+.info-chip.rel-low {
+  color: #fcd34d;
+  background: rgba(120, 53, 15, 0.42);
+  border-color: rgba(251, 191, 36, 0.38);
+}
+
+.rel-tag {
+  display: inline-block;
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 5px;
+  margin-left: 3px;
+}
+
+.rel-tag.rel-high {
+  color: #6ee7b7;
+  background: rgba(6, 78, 59, 0.5);
+}
+
+.rel-tag.rel-mid {
+  color: #e2e8f0;
+  background: rgba(51, 65, 85, 0.75);
+}
+
+.rel-tag.rel-low {
+  color: #fcd34d;
+  background: rgba(120, 53, 15, 0.5);
 }
 
 .tap-tip {

@@ -82,3 +82,13 @@ export {
   type ScoredHouse,
   type LivabilityResult,
 } from "./livability.ts";
+
+export {
+  RTRN_MAGIC,
+  parseTransitBin,
+  TransitEngine,
+  type CommuteMode,
+  type TransitReliabilityTier,
+  type TransitGraph,
+  type TransitSpreadResult,
+} from "./transit.ts";

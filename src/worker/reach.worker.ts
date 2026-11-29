@@ -16,6 +16,8 @@ import {
   SchoolReachEngine,
   LivabilityEngine,
   parseGreenBin,
+  parseTransitBin,
+  TransitEngine,
   type RoadGraph,
   type SnapResult,
   type IsochroneCollection,
@@ -39,6 +41,7 @@ import {
   type HomeSortBy,
   type NeighborhoodSnapshot,
   type ScoredHouse,
+  type CommuteMode,
 } from "../engine/index.ts";
 
 export interface InitRequest {
@@ -51,6 +54,7 @@ export interface InitRequest {
   avoidUrl: string;
   housesUrl: string;
   greenUrl: string;
+  transitUrl: string;
 }
 
 export interface QueryRequest {
@@ -119,6 +123,7 @@ export interface LivabilitySpreadRequest {
   requestId: number;
   workLat: number;
   workLon: number;
+  commuteMode: CommuteMode;
   maxCommuteMin: number;
   maxBudgetDkk: number;
   homeType: HomeTypeFilter;
@@ -140,6 +145,7 @@ export interface LivabilityInspectRequest {
   lon: number;
   workLat: number;
   workLon: number;
+  commuteMode: CommuteMode;
   maxCommuteMin: number;
   maxBudgetDkk: number;
   homeType: HomeTypeFilter;
@@ -192,6 +198,7 @@ export interface InitResponse {
   schoolsCount: number;
   schoolsSource: string;
   livabilityReady: boolean;
+  transitReady: boolean;
   housesCount: number;
   avoidCount: number;
 }
@@ -451,17 +458,19 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
   try {
     if (msg.type === "init") {
       const tFetch0 = performance.now();
-      // Fetch road graph (with progress) + M2 + schools + income + avoid lists + live homes + green proximity in parallel
-      const [graphBuf, popRes, facRes, schRes, incRes, avRes, hRes, greenRes] = await Promise.all([
-        fetchWithProgress(msg.graphUrl),
-        fetch(msg.popUrl).then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => null),
-        fetch(msg.facilitiesUrl).then((r) => (r.ok ? (r.json() as Promise<FacilitiesDataset>) : null)).catch(() => null),
-        fetch(msg.schoolsUrl).then((r) => (r.ok ? (r.json() as Promise<SchoolsDataset>) : null)).catch(() => null),
-        fetch(msg.incomeUrl).then((r) => (r.ok ? (r.json() as Promise<IncomeDataset>) : null)).catch(() => null),
-        fetch(msg.avoidUrl).then((r) => (r.ok ? (r.json() as Promise<AvoidAreasDataset>) : null)).catch(() => null),
-        fetch(msg.housesUrl).then((r) => (r.ok ? (r.json() as Promise<HousesDataset>) : null)).catch(() => null),
-        fetch(msg.greenUrl).then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => null),
-      ]);
+      // Fetch road graph (with progress) + M2 + schools + income + avoid lists + live homes + green + transit in parallel
+      const [graphBuf, popRes, facRes, schRes, incRes, avRes, hRes, greenRes, transitRes] =
+        await Promise.all([
+          fetchWithProgress(msg.graphUrl),
+          fetch(msg.popUrl).then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => null),
+          fetch(msg.facilitiesUrl).then((r) => (r.ok ? (r.json() as Promise<FacilitiesDataset>) : null)).catch(() => null),
+          fetch(msg.schoolsUrl).then((r) => (r.ok ? (r.json() as Promise<SchoolsDataset>) : null)).catch(() => null),
+          fetch(msg.incomeUrl).then((r) => (r.ok ? (r.json() as Promise<IncomeDataset>) : null)).catch(() => null),
+          fetch(msg.avoidUrl).then((r) => (r.ok ? (r.json() as Promise<AvoidAreasDataset>) : null)).catch(() => null),
+          fetch(msg.housesUrl).then((r) => (r.ok ? (r.json() as Promise<HousesDataset>) : null)).catch(() => null),
+          fetch(msg.greenUrl).then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => null),
+          fetch(msg.transitUrl).then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => null),
+        ]);
       const fetchMs = performance.now() - tFetch0;
 
       const tParse0 = performance.now();
@@ -484,6 +493,10 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
       avoidData = avRes;
       housesData = hRes;
       const greenData = greenRes ? parseGreenBin(greenRes, graph.nodeCount) : null;
+      const transitGraph = transitRes ? parseTransitBin(transitRes) : null;
+      const transitEngine = transitGraph
+        ? new TransitEngine(graph, schoolEngine, transitGraph)
+        : null;
 
       let livabilityReady = false;
       if (schoolsData && housesData && avoidData) {
@@ -496,6 +509,7 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
           incomeData,
           facilities?.hospitals ?? [],
           greenData,
+          transitEngine,
         );
         livabilityReady = true;
       }
@@ -520,6 +534,7 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
         schoolsCount: schoolsData?.schools.length ?? 0,
         schoolsSource: schoolsData?.source ?? "",
         livabilityReady,
+        transitReady: Boolean(transitEngine),
         housesCount: housesData?.houses.length ?? 0,
         avoidCount: avoidData?.areas.length ?? 0,
       };
@@ -803,6 +818,7 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
       const res = livabilityEngine.computePerfectSpotSpread({
         workLat: msg.workLat,
         workLon: msg.workLon,
+        commuteMode: msg.commuteMode,
         maxCommuteMin: msg.maxCommuteMin,
         maxBudgetDkk: msg.maxBudgetDkk,
         homeType: msg.homeType,
@@ -849,6 +865,7 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
       const snapshot = livabilityEngine.inspectLocation(msg.lat, msg.lon, {
         workLat: msg.workLat,
         workLon: msg.workLon,
+        commuteMode: msg.commuteMode,
         maxCommuteMin: msg.maxCommuteMin,
         maxBudgetDkk: msg.maxBudgetDkk,
         homeType: msg.homeType,
