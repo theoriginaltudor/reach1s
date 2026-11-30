@@ -3,16 +3,14 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { parseRchGraph } from "../src/engine/format.ts";
-import { ReachSolver } from "../src/engine/solver.ts";
-import { HistoricalTrafficModel } from "../src/engine/traffic.ts";
+import { HistoricalTrafficModel, ReachSolver, parseRchGraph } from "@reach1s/core";
 import {
   FacilityOptimizer,
   parsePopulationBin,
   FACILITY_LAYERS,
   type FacilitiesDataset,
   type FacilityLayerId,
-} from "../src/engine/optimizer.ts";
+} from "../apps/emergency/src/engine/optimizer.ts";
 
 const GRAPH_PATH = path.resolve(process.cwd(), "data/denmark-car.bin");
 const POP_PATH = path.resolve(process.cwd(), "data/denmark-pop.bin");

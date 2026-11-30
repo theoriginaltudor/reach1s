@@ -1,17 +1,16 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { parseRchGraph } from "../src/engine/format.ts";
-import { HistoricalTrafficModel } from "../src/engine/traffic.ts";
-import { SchoolReachEngine, type SchoolsDataset } from "../src/engine/schools.ts";
-import { parseTransitBin, TransitEngine } from "../src/engine/transit.ts";
-import type { FacilitiesDataset } from "../src/engine/optimizer.ts";
+import { ActiveMobilityCache, HistoricalTrafficModel, parseRchGraph } from "@reach1s/core";
+import { SchoolReachEngine, type SchoolsDataset } from "../apps/home-finder/src/engine/schools.ts";
+import { parseTransitBin, TransitEngine } from "../apps/home-finder/src/engine/transit.ts";
 import {
   parseGreenBin,
   LivabilityEngine,
+  type HospitalPoint,
   type HousesDataset,
   type AvoidAreasDataset,
   type IncomeDataset,
-} from "../src/engine/livability.ts";
+} from "../apps/home-finder/src/engine/livability.ts";
 
 const binBuf = readFileSync(resolve("data/denmark-car.bin"));
 const graph = parseRchGraph(
@@ -31,10 +30,13 @@ const schools: SchoolsDataset = JSON.parse(readFileSync(resolve("data/denmark-sc
 const houses: HousesDataset = JSON.parse(readFileSync(resolve("data/denmark-houses.json"), "utf-8"));
 const avoid: AvoidAreasDataset = JSON.parse(readFileSync(resolve("data/denmark-avoid-areas.json"), "utf-8"));
 const income: IncomeDataset = JSON.parse(readFileSync(resolve("data/denmark-income.geojson"), "utf-8"));
-const facilities: FacilitiesDataset = JSON.parse(readFileSync(resolve("data/denmark-facilities.json"), "utf-8"));
+const facilities: { hospitals: HospitalPoint[] } = JSON.parse(
+  readFileSync(resolve("data/denmark-facilities.json"), "utf-8"),
+);
 
-const schoolEngine = new SchoolReachEngine(graph);
-const transitEngine = new TransitEngine(graph, schoolEngine, transitGraph);
+const activeMobility = new ActiveMobilityCache(graph);
+const schoolEngine = new SchoolReachEngine(graph, activeMobility);
+const transitEngine = new TransitEngine(graph, activeMobility, transitGraph);
 const livability = new LivabilityEngine(
   graph,
   schoolEngine,

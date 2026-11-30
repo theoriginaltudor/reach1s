@@ -2,9 +2,18 @@
 // Uses a lazily-built symmetric (undirected non-motorway) active-mobility graph derived from RCH1
 // so pedestrians & cyclists are never blocked by car one-way streets and school<->home distances match.
 
-import { METERS_PER_DEG_LAT, snapToNearestNode, type RoadGraph, type SnapResult } from "./format.ts";
-import { ReachSolver, type ReachResult, type SourceSeed } from "./solver.ts";
-import { buildIsochroneContours, type IsochroneCollection } from "./contour.ts";
+import {
+  ActiveMobilityCache,
+  ReachSolver,
+  buildIsochroneContours,
+  snapToNearestNode,
+  type ActiveMobilityAssets,
+  type IsochroneCollection,
+  type ReachResult,
+  type RoadGraph,
+  type SnapResult,
+  type SourceSeed,
+} from "@reach1s/core";
 
 export type SchoolTravelMode = "walk" | "bike";
 export type SchoolTypeFilter = "all" | "public" | "private";
@@ -82,134 +91,6 @@ export interface HomeSchoolsResult {
   contourMs: number;
 }
 
-const SINUOSITY = 1.04;
-
-function bikeSpeedMps(rc: number): number {
-  if (rc <= 2) return 0; // Motorway blocked
-  if (rc <= 4) return 14.5 / 3.6; // Trunk with bike path
-  if (rc <= 8) return 17.0 / 3.6; // Primary / Secondary Danish cykelsti
-  if (rc <= 13) return 15.5 / 3.6; // Tertiary / Unclassified / Residential / Living
-  return 13.0 / 3.6; // Service / tracks
-}
-
-function walkSpeedMps(rc: number): number {
-  if (rc <= 4) return 0; // Motorways & trunks blocked for walking
-  return 4.8 / 3.6; // Realistic door-to-door urban walking pace incl. crossings
-}
-
-function edgeDeciseconds(distMeters: number, speedMps: number): number {
-  if (speedMps <= 0) return 65_535;
-  const ds = Math.round((distMeters / speedMps) * 10);
-  return Math.max(1, Math.min(65_000, ds));
-}
-
-function hasEdge(
-  headOffsets: Uint32Array,
-  edgeTarget: Uint32Array,
-  u: number,
-  target: number,
-): boolean {
-  const s = headOffsets[u];
-  const e = headOffsets[u + 1];
-  for (let i = s; i < e; i++) {
-    if (edgeTarget[i] === target) return true;
-  }
-  return false;
-}
-
-/**
- * Builds a symmetric (undirected non-motorway) RoadGraph + Walk/Bike cost arrays from RCH1.
- * Runs once lazily (~30-45 ms for 907k nodes) so walking & cycling never loop around car one-way streets
- * and school->home == home->school exactly.
- */
-function buildActiveMobilityGraph(carGraph: RoadGraph): {
-  graph: RoadGraph;
-  bikeCost: Uint16Array;
-  walkCost: Uint16Array;
-  walkBlocked: Uint8Array;
-} {
-  const n = carGraph.nodeCount;
-  const { nodeLat, nodeLon, headOffsets, edgeTarget, edgeClass } = carGraph;
-
-  const deg = new Uint32Array(n);
-  let totalEdges = 0;
-  for (let u = 0; u < n; u++) {
-    const s = headOffsets[u];
-    const e = headOffsets[u + 1];
-    for (let idx = s; idx < e; idx++) {
-      const rc = edgeClass[idx];
-      if (rc <= 2) continue;
-      const v = edgeTarget[idx];
-      deg[u]++;
-      totalEdges++;
-      if (!hasEdge(headOffsets, edgeTarget, v, u)) {
-        deg[v]++;
-        totalEdges++;
-      }
-    }
-  }
-
-  const newHead = new Uint32Array(n + 1);
-  for (let u = 0; u < n; u++) {
-    newHead[u + 1] = newHead[u] + deg[u];
-  }
-
-  const newTarget = new Uint32Array(totalEdges);
-  const newClass = new Uint8Array(totalEdges);
-  const bikeCost = new Uint16Array(totalEdges);
-  const walkCost = new Uint16Array(totalEdges);
-  const walkBlocked = new Uint8Array(totalEdges);
-  const cursor = new Uint32Array(newHead.subarray(0, n));
-
-  for (let u = 0; u < n; u++) {
-    const latU = nodeLat[u];
-    const lonU = nodeLon[u];
-    const cosLat = Math.cos((latU * Math.PI) / 180);
-    const mpdl = METERS_PER_DEG_LAT * cosLat;
-    const s = headOffsets[u];
-    const e = headOffsets[u + 1];
-    for (let idx = s; idx < e; idx++) {
-      const rc = edgeClass[idx];
-      if (rc <= 2) continue;
-      const v = edgeTarget[idx];
-      const dy = (nodeLat[v] - latU) * METERS_PER_DEG_LAT;
-      const dx = (nodeLon[v] - lonU) * mpdl;
-      const distM = Math.hypot(dx, dy) * SINUOSITY;
-
-      const bc = edgeDeciseconds(distM, bikeSpeedMps(rc));
-      const wc = edgeDeciseconds(distM, walkSpeedMps(rc));
-      const wBlk = rc <= 4 ? 1 : 0;
-
-      const p1 = cursor[u]++;
-      newTarget[p1] = v;
-      newClass[p1] = rc;
-      bikeCost[p1] = bc;
-      walkCost[p1] = wc;
-      walkBlocked[p1] = wBlk;
-
-      if (!hasEdge(headOffsets, edgeTarget, v, u)) {
-        const p2 = cursor[v]++;
-        newTarget[p2] = u;
-        newClass[p2] = rc;
-        bikeCost[p2] = bc;
-        walkCost[p2] = wc;
-        walkBlocked[p2] = wBlk;
-      }
-    }
-  }
-
-  const graph: RoadGraph = {
-    ...carGraph,
-    edgeCount: totalEdges,
-    headOffsets: newHead,
-    edgeTarget: newTarget,
-    edgeCost: bikeCost,
-    edgeClass: newClass,
-  };
-
-  return { graph, bikeCost, walkCost, walkBlocked };
-}
-
 function filterSchools(
   schools: readonly SchoolRecord[],
   filter: SchoolFilterOptions,
@@ -282,57 +163,36 @@ interface CachedZoneSolve {
 }
 
 export class SchoolReachEngine {
-  private readonly carGraph: RoadGraph;
-  private activeGraph: RoadGraph | null = null;
-  private bikeCost: Uint16Array | null = null;
-  private walkCost: Uint16Array | null = null;
-  private walkBlocked: Uint8Array | null = null;
+  private readonly activeMobility: ActiveMobilityCache;
+  private assets: ActiveMobilityAssets | null = null;
   private zoneSolver: ReachSolver | null = null;
   private homeSolver: ReachSolver | null = null;
   private cachedZone: CachedZoneSolve | null = null;
 
-  constructor(carGraph: RoadGraph) {
-    this.carGraph = carGraph;
+  constructor(carGraph: RoadGraph, activeMobility?: ActiveMobilityCache) {
+    this.activeMobility = activeMobility ?? new ActiveMobilityCache(carGraph);
   }
 
-  private ensureBuilt(): void {
-    if (this.activeGraph) return;
-    const built = buildActiveMobilityGraph(this.carGraph);
-    this.activeGraph = built.graph;
-    this.bikeCost = built.bikeCost;
-    this.walkCost = built.walkCost;
-    this.walkBlocked = built.walkBlocked;
-    this.zoneSolver = new ReachSolver(built.graph);
-    this.homeSolver = new ReachSolver(built.graph);
-  }
-
-  /** Expose the shared symmetric Walk/Bike graph & costs for TransitEngine first/last mile. */
-  getActiveMobilityAssets(): {
-    graph: RoadGraph;
-    walkCost: Uint16Array;
-    walkBlocked: Uint8Array;
-    bikeCost: Uint16Array;
-  } {
-    this.ensureBuilt();
-    return {
-      graph: this.activeGraph!,
-      walkCost: this.walkCost!,
-      walkBlocked: this.walkBlocked!,
-      bikeCost: this.bikeCost!,
-    };
+  private ensureBuilt(): ActiveMobilityAssets {
+    if (!this.assets) {
+      this.assets = this.activeMobility.getAssets();
+      this.zoneSolver = new ReachSolver(this.assets.graph);
+      this.homeSolver = new ReachSolver(this.assets.graph);
+    }
+    return this.assets;
   }
 
   private getModeParams(mode: SchoolTravelMode) {
-    this.ensureBuilt();
+    const assets = this.ensureBuilt();
     return mode === "walk"
       ? {
-          edgeCost: this.walkCost!,
-          blockedEdges: this.walkBlocked!,
+          edgeCost: assets.walkCost,
+          blockedEdges: assets.walkBlocked,
           snapSpeedMps: 4.8 / 3.6,
           offRoadSpeedKmh: 4.8,
         }
       : {
-          edgeCost: this.bikeCost!,
+          edgeCost: assets.bikeCost,
           blockedEdges: undefined,
           snapSpeedMps: 15.0 / 3.6,
           offRoadSpeedKmh: 12.0,
@@ -371,8 +231,7 @@ export class SchoolReachEngine {
     maxTimeSec: number,
     clipBbox?: readonly [number, number, number, number],
   ): SchoolZonesResult {
-    this.ensureBuilt();
-    const graph = this.activeGraph!;
+    const graph = this.ensureBuilt().graph;
     const key = `${travelMode}:${maxTimeSec}:${filter.schoolType}:${filter.rankBy}:${filter.tier}`;
 
     let zone = this.cachedZone && this.cachedZone.key === key ? this.cachedZone : null;
@@ -489,8 +348,7 @@ export class SchoolReachEngine {
     travelMode: SchoolTravelMode,
     maxTimeSec: number,
   ): HomeSchoolsResult {
-    this.ensureBuilt();
-    const graph = this.activeGraph!;
+    const graph = this.ensureBuilt().graph;
     const snap = snapToNearestNode(graph, lat, lon, 2500);
     if (!snap) {
       return {

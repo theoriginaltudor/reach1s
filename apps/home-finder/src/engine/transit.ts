@@ -5,9 +5,14 @@
 // Supports both "Walk + Transit" and "Bike + Train" (bike to/from rail/metro/letbane stations),
 // and tracks historical reliability tier per journey (3=Reliable Metro/S-tog, 2=Usually on time Bus/Letbane, 1=Delays common DSB Regional/IC).
 
-import { snapToNearestNode, type RoadGraph } from "./format.ts";
-import { ReachSolver, type ReachResult, type SourceSeed } from "./solver.ts";
-import type { SchoolReachEngine } from "./schools.ts";
+import {
+  ActiveMobilityCache,
+  ReachSolver,
+  snapToNearestNode,
+  type ReachResult,
+  type RoadGraph,
+  type SourceSeed,
+} from "@reach1s/core";
 
 const RTRN_MAGIC = 0x4e525452;
 
@@ -163,7 +168,7 @@ const AM_ARR_TIMES_REL = [
 
 export class TransitEngine {
   private readonly tg: TransitGraph;
-  private readonly schoolEngine: SchoolReachEngine;
+  private readonly activeMobility: ActiveMobilityCache;
   private readonly nodeCount: number;
   private readonly costUnitScale: number;
 
@@ -197,9 +202,9 @@ export class TransitEngine {
   private lastCacheKey = "";
   private lastCacheResult: TransitSpreadResult | null = null;
 
-  constructor(carGraph: RoadGraph, schoolEngine: SchoolReachEngine, transitGraph: TransitGraph) {
+  constructor(carGraph: RoadGraph, activeMobility: ActiveMobilityCache, transitGraph: TransitGraph) {
     this.tg = transitGraph;
-    this.schoolEngine = schoolEngine;
+    this.activeMobility = activeMobility;
     this.nodeCount = carGraph.nodeCount;
     this.costUnitScale = carGraph.costUnitScale;
 
@@ -231,7 +236,7 @@ export class TransitEngine {
 
   private ensureSolvers() {
     if (!this.walkSolver) {
-      const assets = this.schoolEngine.getActiveMobilityAssets();
+      const assets = this.activeMobility.getAssets();
       this.walkSolver = new ReachSolver(assets.graph);
       this.bikeSolver = new ReachSolver(assets.graph);
     }
@@ -647,7 +652,7 @@ export class TransitEngine {
 
     const t0 = performance.now();
     this.ensureSolvers();
-    const assets = this.schoolEngine.getActiveMobilityAssets();
+    const assets = this.activeMobility.getAssets();
     const snap = snapToNearestNode(assets.graph, workLat, workLon, 3000);
     if (!snap) return null;
 

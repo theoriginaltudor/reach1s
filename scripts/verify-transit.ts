@@ -1,8 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { parseRchGraph, snapToNearestNode } from "../src/engine/format.ts";
-import { SchoolReachEngine } from "../src/engine/schools.ts";
-import { parseTransitBin, TransitEngine } from "../src/engine/transit.ts";
+import { ActiveMobilityCache, parseRchGraph, snapToNearestNode } from "@reach1s/core";
+import { parseTransitBin, TransitEngine } from "../apps/home-finder/src/engine/transit.ts";
 
 const carBuf = readFileSync(resolve("data/denmark-car.bin"));
 const graph = parseRchGraph(
@@ -13,8 +12,8 @@ const transitGraph = parseTransitBin(
   trBuf.buffer.slice(trBuf.byteOffset, trBuf.byteOffset + trBuf.byteLength),
 );
 
-const schoolEngine = new SchoolReachEngine(graph);
-const transit = new TransitEngine(graph, schoolEngine, transitGraph);
+const activeMobility = new ActiveMobilityCache(graph);
+const transit = new TransitEngine(graph, activeMobility, transitGraph);
 
 console.log(
   `Loaded Transit RTRN: ${transitGraph.stopCount.toLocaleString()} stops | ${transitGraph.patternCount.toLocaleString()} patterns | ${transitGraph.tripCount.toLocaleString()} weekday AM+PM trips\n`,

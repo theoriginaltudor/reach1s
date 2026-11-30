@@ -58,7 +58,7 @@ export const TRAFFIC_PROFILES: readonly TrafficProfileMeta[] = [
   },
 ];
 
-interface MetroCore {
+export interface MetroCore {
   name: string;
   lat: number;
   lon: number;
@@ -70,7 +70,7 @@ interface MetroCore {
   severity: number;
 }
 
-const DENMARK_METROS: readonly MetroCore[] = [
+export const DENMARK_METROS: readonly MetroCore[] = [
   { name: "Copenhagen", lat: 55.6761, lon: 12.5683, coreKm: 8.5, beltKm: 34, severity: 1.0 },
   { name: "Aarhus", lat: 56.1572, lon: 10.2107, coreKm: 5.0, beltKm: 18, severity: 0.78 },
   { name: "Odense", lat: 55.4038, lon: 10.4024, coreKm: 4.0, beltKm: 14, severity: 0.62 },
@@ -154,7 +154,7 @@ export class HistoricalTrafficModel {
   /** Cached Uint16Array edge costs per profile (midday reuses graph.edgeCost directly). */
   private readonly costCache = new Map<TrafficProfileId, Uint16Array>();
 
-  constructor(graph: RoadGraph) {
+  constructor(graph: RoadGraph, metros: readonly MetroCore[] = DENMARK_METROS) {
     this.graph = graph;
     const n = graph.nodeCount;
     this.nodeCoreWeight = new Float32Array(n);
@@ -162,7 +162,7 @@ export class HistoricalTrafficModel {
     this.nodeMetroDistKm = new Float32Array(n);
 
     const { nodeLat, nodeLon } = graph;
-    const metroCos = DENMARK_METROS.map((m) => Math.cos((m.lat * Math.PI) / 180) * KM_PER_DEG_LAT);
+    const metroCos = metros.map((m) => Math.cos((m.lat * Math.PI) / 180) * KM_PER_DEG_LAT);
 
     for (let u = 0; u < n; u++) {
       const la = nodeLat[u];
@@ -171,8 +171,8 @@ export class HistoricalTrafficModel {
       let bestBelt = 0;
       let minDist = 1e6;
 
-      for (let k = 0; k < DENMARK_METROS.length; k++) {
-        const m = DENMARK_METROS[k];
+      for (let k = 0; k < metros.length; k++) {
+        const m = metros[k];
         const dy = (la - m.lat) * KM_PER_DEG_LAT;
         const dx = (lo - m.lon) * metroCos[k];
         const dSq = dx * dx + dy * dy;

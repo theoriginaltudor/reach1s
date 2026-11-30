@@ -4,9 +4,13 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { parseRchGraph, snapToNearestNode } from "../src/engine/format.ts";
-import { ReachSolver } from "../src/engine/solver.ts";
-import { HistoricalTrafficModel, TRAFFIC_PROFILES } from "../src/engine/traffic.ts";
+import {
+  HistoricalTrafficModel,
+  ReachSolver,
+  TRAFFIC_PROFILES,
+  parseRchGraph,
+  snapToNearestNode,
+} from "@reach1s/core";
 
 interface ReferenceRoute {
   label: string;

@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#0f172a" />
+    <title>Denmark Emergency Access Planner — reach1s</title>
+  </head>
+  <body>
+    <div id="map"></div>
+
+    <div class="loading-toast" id="loading-toast">
+      <span class="spinner" id="spinner"></span>
+      <span id="status-text">Loading Denmark emergency data…</span>
+    </div>
+
+    <header class="mobile-bar" id="mobile-bar">
+      <div class="mobile-brand">
+        <span class="brand-dot"></span>
+        <span class="mobile-title">Emergency Planner</span>
+        <span class="mobile-latency" id="mobile-latency">Loading…</span>
+      </div>
+      <div class="mobile-legend" id="mobile-legend" aria-label="Map legend">
+        <span><i class="swatch" style="background:#ef4444"></i>Existing</span>
+        <span><i class="swatch s15"></i>Gain</span>
+      </div>
+    </header>
+
+    <aside class="hud" id="hud">
+      <button
+        type="button"
+        class="sheet-handle-btn"
+        id="sheet-toggle"
+        aria-expanded="false"
+        aria-label="Toggle emergency planner panel"
+      >
+        <span class="sheet-grabber"></span>
+        <span class="sheet-handle-row">
+          <span class="sheet-summary" id="sheet-summary">Denmark Emergency Coverage</span>
+          <span class="sheet-chevron" id="sheet-chevron">Controls ▴</span>
+        </span>
+      </button>
+
+      <div class="hud-header">
+        <div class="brand">
+          <span class="brand-dot"></span>
+          <div class="brand-titles">
+            <h1>Emergency Planner</h1>
+            <p class="subtitle">Hospital, Fire, Ambulance &amp; AED Coverage · Denmark</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="traffic-panel" id="traffic-panel">
+        <div class="traffic-header">
+          <span class="section-label">Traffic time of day</span>
+          <label class="toggle-wrap" for="traffic-toggle">
+            <input type="checkbox" id="traffic-toggle" checked />
+            <span class="toggle-track"><span class="toggle-thumb"></span></span>
+            <span class="toggle-text" id="traffic-toggle-label">On</span>
+          </label>
+        </div>
+        <div class="time-pills" id="time-pills"></div>
+        <div class="traffic-note" id="traffic-note">Morning Rush (07:30–09:00)</div>
+      </div>
+
+      <div class="hud-collapsible">
+        <div class="layer-pills" id="layer-pills"></div>
+
+        <div class="coverage-card" id="m2-baseline-card">
+          <div class="coverage-head">
+            <span class="coverage-title" id="m2-coverage-title">National Coverage</span>
+            <span class="coverage-pct" id="m2-coverage-pct">—</span>
+          </div>
+          <div class="progress-track">
+            <div class="progress-fill" id="m2-coverage-bar" style="width: 0%"></div>
+          </div>
+          <div class="coverage-meta" id="m2-coverage-meta">Computing baseline…</div>
+        </div>
+
+        <button type="button" class="opt-cta" id="m2-find-best">
+          <span>✦ Find Best New Site</span>
+          <span class="opt-cta-meta" id="m2-opt-ms">48 hotspots</span>
+        </button>
+
+        <div class="impact-card" id="m2-impact-card" hidden>
+          <div class="impact-head">
+            <span class="impact-title" id="m2-impact-place">Candidate Site Impact</span>
+            <span class="impact-ms" id="m2-impact-ms">—</span>
+          </div>
+          <div class="impact-big">
+            <span class="impact-num" id="m2-impact-newly">—</span>
+            <span class="impact-sub" id="m2-impact-newly-label">newly within target</span>
+          </div>
+          <div class="metric-grid">
+            <div class="metric-cell">
+              <span class="cell-label">Faster Access</span>
+              <span class="cell-value" id="m2-impact-improved">—</span>
+            </div>
+            <div class="metric-cell">
+              <span class="cell-label">Avg Time Saved</span>
+              <span class="cell-value" id="m2-impact-saved">—</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="ranked-wrap" id="m2-ranked-wrap" hidden>
+          <span class="section-label" id="m2-ranked-label">Top 5 Optimal Locations</span>
+          <div class="ranked-list" id="m2-ranked-list"></div>
+        </div>
+
+        <p class="hint">Tap anywhere in Denmark or drag the green pin to test a new site.</p>
+      </div>
+    </aside>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

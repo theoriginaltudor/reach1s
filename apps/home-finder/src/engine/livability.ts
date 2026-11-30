@@ -8,16 +8,17 @@
 //  6) Watch-List Avoidance (Dec 2025 official lists) & 2025 Danmarks Statistik Median Income
 
 import {
-  approxDistKm,
   KM_PER_DEG_LAT,
   METERS_PER_DEG_LAT,
+  ReachSolver,
+  approxDistKm,
+  buildIsochroneContours,
   snapToNearestNode,
+  type IsochroneCollection,
+  type ReachResult,
   type RoadGraph,
   type SnapResult,
-} from "./format.ts";
-import { ReachSolver, type ReachResult } from "./solver.ts";
-import { buildIsochroneContours, type IsochroneCollection } from "./contour.ts";
-import type { FacilityPoint } from "./optimizer.ts";
+} from "@reach1s/core";
 import {
   SchoolReachEngine,
   type SchoolRecord,
@@ -30,6 +31,14 @@ import {
   type CommuteMode,
   type TransitReliabilityTier,
 } from "./transit.ts";
+
+export interface HospitalPoint {
+  n: string;
+  lat: number;
+  lon: number;
+  u: number;
+  e?: number;
+}
 
 const RGRN_MAGIC = 0x4e524752;
 
@@ -328,7 +337,7 @@ export class LivabilityEngine {
     houses: readonly HouseRecord[],
     avoidAreas: readonly AvoidArea[],
     income: IncomeDataset | null,
-    hospitals: readonly FacilityPoint[] = [],
+    hospitals: readonly HospitalPoint[] = [],
     green: GreenProximityData | null = null,
     transitEngine: TransitEngine | null = null,
   ) {

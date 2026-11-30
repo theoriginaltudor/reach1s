@@ -4,9 +4,13 @@
 //  2) Early-stopping delta Dijkstra (~2-6ms) for real-time candidate facility impact
 //  3) One-click national "Find Best Site" optimizer scanning top underserved hotspots (~150ms)
 
-import { approxDistKm, type RoadGraph } from "./format.ts";
-import type { ReachSolver } from "./solver.ts";
-import { buildIsochroneContours, type IsochroneCollection } from "./contour.ts";
+import {
+  approxDistKm,
+  buildIsochroneContours,
+  type IsochroneCollection,
+  type ReachSolver,
+  type RoadGraph,
+} from "@reach1s/core";
 
 const RPOP_MAGIC = 0x504f5052;
 const RPOP_VERSION = 1;

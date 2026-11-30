@@ -1,8 +1,7 @@
 import maplibregl from "maplibre-gl";
-import { FACILITY_LAYERS, type FacilityLayerId, type RankedSite } from "./engine/optimizer.ts";
 import type { SchoolRecord } from "./engine/schools.ts";
 
-export type AppMode = "spot" | "schools" | "drive" | "optimizer";
+export type HomeFinderMode = "spot" | "schools";
 
 export interface SpotRasterData {
   width: number;
@@ -11,20 +10,16 @@ export interface SpotRasterData {
   bounds: [number, number, number, number];
 }
 
-export interface MapModeVisibility {
+export interface HomeFinderVisibility {
   showHouses: boolean;
   showIncome: boolean;
   showAvoid: boolean;
-  selectedLayer: FacilityLayerId;
-  hasCandidate: boolean;
 }
 
-export interface MapViewCallbacks {
+export interface HomeFinderMapCallbacks {
   onMapClick(lat: number, lon: number, hitInteractiveDot: boolean): void;
   onMapMoveEnd(): void;
-  onMapMouseMove(lat: number, lon: number): void;
-  onMapMouseOut(): void;
-  onMarkerDrag(mode: AppMode, lat: number, lon: number, ended: boolean): void;
+  onMarkerDrag(mode: HomeFinderMode, lat: number, lon: number, ended: boolean): void;
   onSchoolDotClick(school: SchoolRecord): void;
   onHouseDotClick(houseId: string): void;
   onAvoidDotClick(area: { n: string; k: string; cat: string; lat: number; lon: number }): void;
@@ -45,29 +40,26 @@ export function isMobileViewport(): boolean {
   return window.matchMedia("(max-width: 720px)").matches;
 }
 
-export class MapView {
+export class HomeFinderMapView {
   private readonly map: maplibregl.Map;
-  private readonly callbacks: MapViewCallbacks;
+  private readonly callbacks: HomeFinderMapCallbacks;
   private readonly spotCanvas = document.createElement("canvas");
-  private readonly markers: Record<AppMode, maplibregl.Marker>;
+  private readonly markers: Record<HomeFinderMode, maplibregl.Marker>;
   private readonly pendingSources = new Map<string, GeoJSON.FeatureCollection>();
   private pendingRaster: RasterImageUpdate | null = null;
   private loaded = false;
-  private currentMode: AppMode = "spot";
-  private lastVisibility: MapModeVisibility = {
+  private currentMode: HomeFinderMode = "spot";
+  private lastVisibility: HomeFinderVisibility = {
     showHouses: true,
     showIncome: false,
     showAvoid: false,
-    selectedLayer: "hospitals",
-    hasCandidate: false,
   };
-  private optPinMarkers: maplibregl.Marker[] = [];
   private activePopup: maplibregl.Popup | null = null;
 
   constructor(
     container: string,
-    initialCoords: Record<AppMode, { lat: number; lon: number }>,
-    callbacks: MapViewCallbacks,
+    initialCoords: Record<HomeFinderMode, { lat: number; lon: number }>,
+    callbacks: HomeFinderMapCallbacks,
   ) {
     this.callbacks = callbacks;
     this.map = new maplibregl.Map({
@@ -80,8 +72,6 @@ export class MapView {
 
     this.markers = {
       spot: this.createMarker("work-marker", "spot", initialCoords.spot),
-      drive: this.createMarker("origin-marker", "drive", initialCoords.drive),
-      optimizer: this.createMarker("candidate-marker", "optimizer", initialCoords.optimizer),
       schools: this.createMarker("home-marker", "schools", initialCoords.schools),
     };
     this.markers.spot.addTo(this.map);
@@ -108,13 +98,11 @@ export class MapView {
       this.callbacks.onMapClick(e.lngLat.lat, e.lngLat.lng, hit);
     });
     this.map.on("moveend", () => this.callbacks.onMapMoveEnd());
-    this.map.on("mousemove", (e) => this.callbacks.onMapMouseMove(e.lngLat.lat, e.lngLat.lng));
-    this.map.on("mouseout", () => this.callbacks.onMapMouseOut());
   }
 
   private createMarker(
     className: string,
-    mode: AppMode,
+    mode: HomeFinderMode,
     pos: { lat: number; lon: number },
   ): maplibregl.Marker {
     const el = document.createElement("div");
@@ -132,120 +120,8 @@ export class MapView {
   }
 
   private registerLayers(): void {
-    if (this.map.getSource("isochrones")) return;
+    if (this.map.getSource("schools-zones")) return;
     const firstSymbolId = this.map.getStyle().layers?.find((l) => l.type === "symbol")?.id;
-
-    this.map.addSource("isochrones", { type: "geojson", data: EMPTY_FC });
-    this.map.addLayer(
-      {
-        id: "isochrone-fill",
-        type: "fill",
-        source: "isochrones",
-        layout: { visibility: "none" },
-        paint: {
-          "fill-color": [
-            "match",
-            ["get", "thresholdMin"],
-            15, "#10b981",
-            30, "#06b6d4",
-            45, "#3b82f6",
-            60, "#6366f1",
-            "#6366f1",
-          ],
-          "fill-opacity": [
-            "match",
-            ["get", "thresholdMin"],
-            15, 0.3,
-            30, 0.22,
-            45, 0.17,
-            60, 0.14,
-            0.14,
-          ],
-        },
-      },
-      firstSymbolId,
-    );
-    this.map.addLayer(
-      {
-        id: "isochrone-outline",
-        type: "line",
-        source: "isochrones",
-        layout: { visibility: "none" },
-        paint: {
-          "line-color": [
-            "match",
-            ["get", "thresholdMin"],
-            15, "#059669",
-            30, "#0891b2",
-            45, "#2563eb",
-            60, "#4f46e5",
-            "#4f46e5",
-          ],
-          "line-width": 1.6,
-          "line-opacity": 0.85,
-        },
-      },
-      firstSymbolId,
-    );
-
-    this.map.addSource("m2-baseline", { type: "geojson", data: EMPTY_FC });
-    this.map.addLayer(
-      {
-        id: "m2-baseline-fill",
-        type: "fill",
-        source: "m2-baseline",
-        layout: { visibility: "none" },
-        paint: { "fill-color": "#3b82f6", "fill-opacity": 0.11 },
-      },
-      firstSymbolId,
-    );
-    this.map.addLayer(
-      {
-        id: "m2-baseline-outline",
-        type: "line",
-        source: "m2-baseline",
-        layout: { visibility: "none" },
-        paint: { "line-color": "#60a5fa", "line-width": 1.1, "line-opacity": 0.55 },
-      },
-      firstSymbolId,
-    );
-
-    this.map.addSource("m2-gain", { type: "geojson", data: EMPTY_FC });
-    this.map.addLayer(
-      {
-        id: "m2-gain-fill",
-        type: "fill",
-        source: "m2-gain",
-        layout: { visibility: "none" },
-        paint: { "fill-color": "#10b981", "fill-opacity": 0.34 },
-      },
-      firstSymbolId,
-    );
-    this.map.addLayer(
-      {
-        id: "m2-gain-outline",
-        type: "line",
-        source: "m2-gain",
-        layout: { visibility: "none" },
-        paint: { "line-color": "#059669", "line-width": 2.2, "line-opacity": 0.95 },
-      },
-      firstSymbolId,
-    );
-
-    this.map.addSource("m2-facilities", { type: "geojson", data: EMPTY_FC });
-    this.map.addLayer({
-      id: "m2-facilities-dots",
-      type: "circle",
-      source: "m2-facilities",
-      layout: { visibility: "none" },
-      paint: {
-        "circle-radius": ["interpolate", ["linear"], ["zoom"], 6, 3, 10, 5.5, 13, 7],
-        "circle-color": FACILITY_LAYERS.hospitals.color,
-        "circle-stroke-color": "#ffffff",
-        "circle-stroke-width": 1.4,
-        "circle-opacity": 0.92,
-      },
-    });
 
     this.map.addSource("schools-zones", { type: "geojson", data: EMPTY_FC });
     this.map.addLayer(
@@ -595,23 +471,14 @@ export class MapView {
     src?.updateImage(update);
   }
 
-  syncMode(mode: AppMode, vis: MapModeVisibility): void {
+  syncMode(mode: HomeFinderMode, vis: HomeFinderVisibility): void {
     this.currentMode = mode;
     this.lastVisibility = vis;
 
     const isSpot = mode === "spot";
-    const isDrive = mode === "drive";
-    const isOpt = mode === "optimizer";
     const isSchools = mode === "schools";
 
     const layerStates: readonly [string, boolean][] = [
-      ["isochrone-fill", isDrive],
-      ["isochrone-outline", isDrive],
-      ["m2-baseline-fill", isOpt],
-      ["m2-baseline-outline", isOpt],
-      ["m2-gain-fill", isOpt],
-      ["m2-gain-outline", isOpt],
-      ["m2-facilities-dots", isOpt],
       ["schools-zones-fill", isSchools],
       ["schools-zones-outline", isSchools],
       ["schools-home-fill", isSchools],
@@ -630,58 +497,18 @@ export class MapView {
       this.setLayerVisibility(id, visible);
     }
 
-    if (!isSchools && !isSpot) this.closePopup();
-    if (!isOpt) this.clearRankedPins();
-
-    for (const m of ["spot", "drive", "optimizer", "schools"] as const) {
-      const shouldShow = m === mode && (m !== "optimizer" || vis.hasCandidate);
+    for (const m of ["spot", "schools"] as const) {
+      const shouldShow = m === mode;
       const marker = this.markers[m];
       if (shouldShow && !marker.getElement().isConnected) marker.addTo(this.map);
       else if (!shouldShow && marker.getElement().isConnected) marker.remove();
     }
-
-    if (isOpt && this.loaded && this.map.getLayer("m2-facilities-dots")) {
-      const cfg = FACILITY_LAYERS[vis.selectedLayer];
-      this.map.setPaintProperty("m2-facilities-dots", "circle-color", cfg.color);
-      this.map.setPaintProperty(
-        "m2-facilities-dots",
-        "circle-radius",
-        vis.selectedLayer === "aeds"
-          ? ["interpolate", ["linear"], ["zoom"], 6, 1.5, 10, 3, 13, 5]
-          : ["interpolate", ["linear"], ["zoom"], 6, 3.2, 10, 5.5, 13, 7],
-      );
-    }
   }
 
-  setMarkerPosition(mode: AppMode, lat: number, lon: number, attach: boolean): void {
+  setMarkerPosition(mode: HomeFinderMode, lat: number, lon: number, attach: boolean): void {
     const marker = this.markers[mode];
     marker.setLngLat([lon, lat]);
     if (attach && !marker.getElement().isConnected) marker.addTo(this.map);
-  }
-
-  removeMarker(mode: AppMode): void {
-    this.markers[mode].remove();
-  }
-
-  clearRankedPins(): void {
-    for (const m of this.optPinMarkers) m.remove();
-    this.optPinMarkers = [];
-  }
-
-  setRankedPins(sites: readonly RankedSite[], onSelect: (site: RankedSite) => void): void {
-    this.clearRankedPins();
-    for (const s of sites) {
-      const pin = document.createElement("div");
-      pin.className = "opt-pin-marker";
-      pin.textContent = String(s.rank);
-      pin.addEventListener("click", (ev) => {
-        ev.stopPropagation();
-        onSelect(s);
-      });
-      this.optPinMarkers.push(
-        new maplibregl.Marker({ element: pin }).setLngLat([s.lon, s.lat]).addTo(this.map),
-      );
-    }
   }
 
   showPopup(lon: number, lat: number, content: string | HTMLElement, offset = 12): void {

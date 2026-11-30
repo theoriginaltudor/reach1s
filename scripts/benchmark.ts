@@ -3,9 +3,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { parseRchGraph, snapToNearestNode } from "../src/engine/format.ts";
-import { ReachSolver } from "../src/engine/solver.ts";
-import { buildIsochroneContours } from "../src/engine/contour.ts";
+import { ReachSolver, buildIsochroneContours, parseRchGraph, snapToNearestNode } from "@reach1s/core";
 
 const GRAPH_PATH = path.resolve(process.cwd(), "data/denmark-car.bin");
 

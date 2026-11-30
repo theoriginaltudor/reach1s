@@ -4,22 +4,20 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#0f172a" />
-    <title>reach1s — Denmark Family Home Finder</title>
+    <title>Denmark Family Home Finder — reach1s</title>
   </head>
   <body>
     <div id="map"></div>
 
-    <!-- Subtle loading pill (auto-hides once ready) -->
     <div class="loading-toast" id="loading-toast">
       <span class="spinner" id="spinner"></span>
-      <span id="status-text">Loading Denmark map data…</span>
+      <span id="status-text">Loading Denmark home finder data…</span>
     </div>
 
-    <!-- Compact floating bar visible on mobile only -->
     <header class="mobile-bar" id="mobile-bar">
       <div class="mobile-brand">
         <span class="brand-dot"></span>
-        <span class="mobile-title">reach1s</span>
+        <span class="mobile-title">Home Finder</span>
         <span class="mobile-latency" id="mobile-latency">Loading…</span>
       </div>
       <div class="mobile-legend" id="mobile-legend" aria-label="Map legend">
@@ -29,7 +27,6 @@
     </header>
 
     <aside class="hud" id="hud">
-      <!-- Mobile bottom sheet handle (collapsed shows ONLY budget + matching homes summary) -->
       <button
         type="button"
         class="sheet-handle-btn"
@@ -44,12 +41,11 @@
         </span>
       </button>
 
-      <!-- Clean minimal header with secondary Tools dropdown -->
       <div class="hud-header">
         <div class="brand">
           <span class="brand-dot"></span>
           <div class="brand-titles">
-            <h1>reach1s</h1>
+            <h1>Home Finder</h1>
             <p class="subtitle" id="hud-subtitle">Family Home Finder · Denmark</p>
           </div>
           <div class="tools-menu-wrap">
@@ -60,7 +56,7 @@
               aria-haspopup="menu"
               aria-expanded="false"
             >
-              Tools ▾
+              View ▾
             </button>
             <div class="tools-dropdown" id="tools-dropdown" role="menu" hidden>
               <button type="button" class="tools-item active" data-mode="spot" role="menuitem">
@@ -71,23 +67,13 @@
                 <span>Schools Explorer</span>
                 <small>All 1,228 ranked schools (walk &amp; bike)</small>
               </button>
-              <button type="button" class="tools-item" data-mode="drive" role="menuitem">
-                <span>Drive Time Map</span>
-                <small>1-hour car reachability contours</small>
-              </button>
-              <button type="button" class="tools-item" data-mode="optimizer" role="menuitem">
-                <span>Emergency Planner</span>
-                <small>Hospital, fire, ambulance &amp; AED coverage</small>
-              </button>
             </div>
           </div>
         </div>
       </div>
 
-      <!-- ================= FAMILY HOME FINDER (PRIMARY CALM VIEW) ================= -->
       <div class="hud-collapsible hud-spot-layout" id="panel-spot">
         <div class="spot-primary-controls">
-          <!-- 1. Work Location Search -->
           <div class="work-search-wrap">
             <label class="field-label" for="work-search-input">Where do you work?</label>
             <div class="work-input-box">
@@ -103,14 +89,12 @@
             <div class="work-suggestions" id="work-suggestions" hidden></div>
           </div>
 
-          <!-- 1b. Commute Mode (Car · Transit · Bike + Train) -->
           <div class="seg-group" id="spot-commute-mode-group" role="group" aria-label="Commute mode">
             <button type="button" class="seg-btn active" data-cmode="car">Car</button>
             <button type="button" class="seg-btn" data-cmode="transit">Transit</button>
             <button type="button" class="seg-btn" data-cmode="bike_transit">Bike + Train</button>
           </div>
 
-          <!-- 2. Max Budget Slider (Default: 4.5M DKK) -->
           <div class="budget-block">
             <div class="budget-head">
               <label class="field-label" for="spot-budget-slider">Max budget</label>
@@ -119,20 +103,17 @@
             <input type="range" id="spot-budget-slider" min="2" max="15" step="0.5" value="4.5" />
           </div>
 
-          <!-- 3. Home Type (Houses & Apartments) -->
           <div class="seg-group" id="spot-hometype-group" role="group" aria-label="Home type">
             <button type="button" class="seg-btn active" data-htype="all">All homes</button>
             <button type="button" class="seg-btn" data-htype="house">Houses</button>
             <button type="button" class="seg-btn" data-htype="apartment">Apartments</button>
           </div>
 
-          <!-- 3b. Rudolf Steiner school toggle (bypasses exam rankings/Top 25%) -->
           <label class="mini-check steiner-toggle">
             <input type="checkbox" id="spot-steiner-toggle" />
             <span>Rudolf Steiner schools only</span>
           </label>
 
-          <!-- 4. Progressive Disclosure Drawer Toggle (All fine-grained knobs hidden here by default) -->
           <button
             type="button"
             class="customize-toggle"
@@ -145,7 +126,6 @@
             <span class="customize-caret" id="spot-filters-caret">Filters &amp; Map ▾</span>
           </button>
 
-          <!-- Collapsible Customize & Map Layers Drawer (Closed by Default!) -->
           <div class="customize-drawer" id="spot-filters-drawer" hidden>
             <div class="drawer-field">
               <span class="field-label" id="spot-commute-label">Max drive to work</span>
@@ -235,7 +215,6 @@
           </div>
         </div>
 
-        <!-- Matching Homes Hero Section -->
         <div class="homes-section">
           <div class="homes-header">
             <div class="homes-title-group">
@@ -255,21 +234,6 @@
         </div>
       </div>
 
-      <!-- Shared Traffic Panel (Only shown in secondary Drive / Optimizer tools) -->
-      <div class="traffic-panel" id="traffic-panel" hidden>
-        <div class="traffic-header">
-          <span class="section-label">Traffic time of day</span>
-          <label class="toggle-wrap" for="traffic-toggle">
-            <input type="checkbox" id="traffic-toggle" checked />
-            <span class="toggle-track"><span class="toggle-thumb"></span></span>
-            <span class="toggle-text" id="traffic-toggle-label">On</span>
-          </label>
-        </div>
-        <div class="time-pills" id="time-pills"></div>
-        <div class="traffic-note" id="traffic-note">Morning Rush (07:30–09:00)</div>
-      </div>
-
-      <!-- ================= SECONDARY TOOL: SCHOOLS EXPLORER ================= -->
       <div class="hud-collapsible" id="panel-schools" hidden>
         <div class="school-controls">
           <div class="drawer-field">
@@ -330,100 +294,8 @@
           <div class="preset-buttons" id="school-city-buttons"></div>
         </div>
       </div>
-
-      <!-- ================= SECONDARY TOOL: DRIVE TIME MAP ================= -->
-      <div class="hud-collapsible" id="panel-drive" hidden>
-        <div class="metrics" id="metrics" hidden>
-          <div class="metric-primary">
-            <span class="metric-label">1-Hour Drive Reach</span>
-            <span class="metric-value" id="metric-total">—</span>
-          </div>
-          <div class="metric-grid">
-            <div class="metric-cell">
-              <span class="cell-label">Routing</span>
-              <span class="cell-value" id="metric-solve">—</span>
-            </div>
-            <div class="metric-cell">
-              <span class="cell-label">Contours</span>
-              <span class="cell-value" id="metric-contour">—</span>
-            </div>
-            <div class="metric-cell">
-              <span class="cell-label">Road Nodes</span>
-              <span class="cell-value" id="metric-nodes">—</span>
-            </div>
-            <div class="metric-cell">
-              <span class="cell-label">Network</span>
-              <span class="cell-value" id="metric-graph">—</span>
-            </div>
-          </div>
-        </div>
-
-        <div class="legend desktop-only">
-          <div class="legend-item"><span class="swatch s15"></span>15 min</div>
-          <div class="legend-item"><span class="swatch s30"></span>30 min</div>
-          <div class="legend-item"><span class="swatch s45"></span>45 min</div>
-          <div class="legend-item"><span class="swatch s60"></span>60 min</div>
-        </div>
-
-        <div class="presets">
-          <span class="section-label">Quick cities</span>
-          <div class="preset-buttons" id="preset-buttons"></div>
-        </div>
-
-        <p class="hint">Tap anywhere in Denmark or drag the pin to see 15–60 min drive zones.</p>
-      </div>
-
-      <!-- ================= SECONDARY TOOL: EMERGENCY ACCESS PLANNER ================= -->
-      <div class="hud-collapsible" id="panel-optimizer" hidden>
-        <div class="layer-pills" id="layer-pills"></div>
-
-        <div class="coverage-card" id="m2-baseline-card">
-          <div class="coverage-head">
-            <span class="coverage-title" id="m2-coverage-title">National Coverage</span>
-            <span class="coverage-pct" id="m2-coverage-pct">—</span>
-          </div>
-          <div class="progress-track">
-            <div class="progress-fill" id="m2-coverage-bar" style="width: 0%"></div>
-          </div>
-          <div class="coverage-meta" id="m2-coverage-meta">Computing baseline…</div>
-        </div>
-
-        <button type="button" class="opt-cta" id="m2-find-best">
-          <span>✦ Find Best New Site</span>
-          <span class="opt-cta-meta" id="m2-opt-ms">48 hotspots</span>
-        </button>
-
-        <div class="impact-card" id="m2-impact-card" hidden>
-          <div class="impact-head">
-            <span class="impact-title" id="m2-impact-place">Candidate Site Impact</span>
-            <span class="impact-ms" id="m2-impact-ms">—</span>
-          </div>
-          <div class="impact-big">
-            <span class="impact-num" id="m2-impact-newly">—</span>
-            <span class="impact-sub" id="m2-impact-newly-label">newly within target</span>
-          </div>
-          <div class="metric-grid">
-            <div class="metric-cell">
-              <span class="cell-label">Faster Access</span>
-              <span class="cell-value" id="m2-impact-improved">—</span>
-            </div>
-            <div class="metric-cell">
-              <span class="cell-label">Avg Time Saved</span>
-              <span class="cell-value" id="m2-impact-saved">—</span>
-            </div>
-          </div>
-        </div>
-
-        <div class="ranked-wrap" id="m2-ranked-wrap" hidden>
-          <span class="section-label" id="m2-ranked-label">Top 5 Optimal Locations</span>
-          <div class="ranked-list" id="m2-ranked-list"></div>
-        </div>
-
-        <p class="hint">Tap anywhere in Denmark or drag the green pin to test a new site.</p>
-      </div>
     </aside>
 
-    <!-- Calm floating map legend (bottom-right desktop) -->
     <div class="map-legend-pill desktop-only" id="map-legend-pill">
       <span>Avoid / Over budget</span>
       <span class="spot-grad-bar"></span>
