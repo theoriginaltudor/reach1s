@@ -1,0 +1,42 @@
+---
+type: process
+status: verified
+verified: 2026-12-06 @ 75c213a
+description: How data/ reaches the browser, served at /data in dev and copied into dist/data when staging
+consumes: [../objects/formats/rch1-road-graph.md, ../objects/formats/node-keyed-datasets.md]
+produces: []
+---
+
+# serve-and-stage-data
+
+Gets `data/*` to the browser without committing it or putting it in `public/`.
+
+## Input → Movement → Output
+
+Input: the shared `data/` folder and each app's `dataFiles` list in its `vite.config.ts`. Movement: the `reachDataPlugin` Vite plugin serves `data/` at `/data` in dev and preview, and copies only the listed files into `dist/data/` when `COPY_DATA=1`. Output: a self-contained `apps/<app>/dist` for hosting.
+
+## Why this shape
+
+Three apps share ~600 MB of `data/`, but each needs only a subset. Listing the files per app keeps a staged build small, and `VITE_DATA_BASE_URL` lets a host serve them from a CDN instead.
+
+## Steps
+
+1. Dev and preview: middleware on `/data`. `scripts/vite-data-plugin.ts:30`
+2. Stage: `npm run stage:<app>` sets `COPY_DATA=1`, and `closeBundle` copies each listed file. `scripts/vite-data-plugin.ts:36`
+3. The app builds URLs from `import.meta.env.VITE_DATA_BASE_URL ?? "/data"` (for example `apps/home-finder/src/main.ts`).
+
+## If you change this
+
+- **Hits:** adding a new dataset to an app means adding it to that app's `vite.config.ts` `dataFiles`, or the staged build will 404 on it.
+- **Does not hit:** `npm run build` (without `COPY_DATA`), which doesn't copy data.
+
+## Surfaces
+
+| Surface | Role |
+|---|---|
+| `apps/*/vite.config.ts` | lists files |
+| `scripts/vite-data-plugin.ts` | serves and copies |
+
+## See
+
+- Source: `scripts/vite-data-plugin.ts`
