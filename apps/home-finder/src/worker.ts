@@ -70,6 +70,7 @@ export interface LivabilitySpreadRequest {
 
 export interface LivabilityInspectRequest {
   type: "livability-inspect";
+  requestId: number;
   lat: number;
   lon: number;
   query: LivabilityQuery;
@@ -131,6 +132,7 @@ export interface LivabilitySpreadResponse {
 
 export interface LivabilityInspectResponse {
   type: "livability-inspect";
+  requestId: number;
   snapshot: NeighborhoodSnapshot | null;
 }
 
@@ -308,7 +310,11 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
 
     if (msg.type === "livability-inspect") {
       if (!livabilityEngine || !trafficModel) {
-        self.postMessage({ type: "livability-inspect", snapshot: null } satisfies LivabilityInspectResponse);
+        self.postMessage({
+          type: "livability-inspect",
+          requestId: msg.requestId,
+          snapshot: null,
+        } satisfies LivabilityInspectResponse);
         return;
       }
       const snapshot = livabilityEngine.inspectLocation(
@@ -317,7 +323,11 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
         msg.query,
         trafficModel.getEdgeCosts(msg.trafficProfileId),
       );
-      self.postMessage({ type: "livability-inspect", snapshot } satisfies LivabilityInspectResponse);
+      self.postMessage({
+        type: "livability-inspect",
+        requestId: msg.requestId,
+        snapshot,
+      } satisfies LivabilityInspectResponse);
     }
   } catch (err) {
     self.postMessage({

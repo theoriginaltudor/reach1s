@@ -3,8 +3,14 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#0f172a" />
-    <title>Denmark Home Finder — reach1s</title>
+    <meta name="theme-color" content="#101a1c" />
+    <title>Home Finder · Denmark</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,500..800&family=Inter:opsz,wght@14..32,400..700&display=swap"
+    />
   </head>
   <body>
     <div id="map"></div>
@@ -17,13 +23,10 @@
     <header class="mobile-bar" id="mobile-bar">
       <div class="mobile-brand" id="mobile-brand">
         <span class="brand-dot"></span>
-        <span class="mobile-title">Home Finder</span>
+        <span class="mobile-title" id="mobile-title">Home Finder</span>
         <span class="mobile-latency" id="mobile-latency">Loading…</span>
       </div>
-      <div class="mobile-legend" id="mobile-legend" aria-label="Map legend">
-        <span><i class="swatch" style="background:#ef4444"></i>Avoid</span>
-        <span><i class="swatch" style="background:#10b981"></i>Ideal</span>
-      </div>
+      <!-- On phones, #tools-menu-wrap is moved here by main.ts. -->
     </header>
 
     <aside class="hud" id="hud">
@@ -36,13 +39,15 @@
       >
         <span class="sheet-grabber"></span>
         <span class="sheet-handle-row">
-          <span class="sheet-summary" id="sheet-summary">Loading Denmark home finder…</span>
-          <span class="sheet-chevron" id="sheet-chevron">Browse ▴</span>
+          <span class="sheet-summary" id="sheet-summary">Loading homes…</span>
+          <span class="sheet-chevron" id="sheet-chevron">List</span>
         </span>
       </button>
 
+      <div class="query-chips" id="spot-query-chips" role="toolbar" aria-label="Current search"></div>
+
       <div class="hud-header">
-        <div class="brand">
+        <div class="brand" id="hud-brand-row">
           <div class="brand-trigger" id="hud-brand-trigger">
             <span class="brand-dot"></span>
             <div class="brand-titles">
@@ -50,7 +55,7 @@
               <p class="subtitle" id="hud-subtitle">Family Home Finder · Denmark</p>
             </div>
           </div>
-          <div class="tools-menu-wrap">
+          <div class="tools-menu-wrap" id="tools-menu-wrap">
             <button
               type="button"
               class="tools-btn"
@@ -58,7 +63,7 @@
               aria-haspopup="menu"
               aria-expanded="false"
             >
-              View ▾
+              View <span class="caret" aria-hidden="true"></span>
             </button>
             <div class="tools-dropdown" id="tools-dropdown" role="menu" hidden>
               <button type="button" class="tools-item active" data-mode="spot" role="menuitem">
@@ -71,7 +76,7 @@
               </button>
               <div class="tools-divider" role="separator"></div>
               <button type="button" class="tools-item" id="tools-open-setup" role="menuitem">
-                <span>Quick setup…</span>
+                <span>Change setup…</span>
                 <small>Life stage &amp; default priorities</small>
               </button>
             </div>
@@ -80,13 +85,13 @@
       </div>
 
       <div class="hud-collapsible hud-spot-layout" id="panel-spot">
-        <div class="spot-primary-controls">
+        <div class="spot-primary-controls" id="spot-controls">
           <div class="profile-strip">
             <span class="profile-badge" id="spot-profile-badge">With kids</span>
             <button type="button" class="profile-edit-btn" id="spot-open-setup-btn">Change setup</button>
           </div>
 
-          <div class="work-search-wrap">
+          <div class="work-search-wrap" id="work-search-wrap">
             <label class="field-label" id="work-search-label" for="work-search-input">Where do you work?</label>
             <div class="work-input-box">
               <span class="work-dot-icon" id="work-dot-icon" aria-hidden="true">W</span>
@@ -107,7 +112,7 @@
             <button type="button" class="seg-btn" data-cmode="bike_transit">Bike + Train</button>
           </div>
 
-          <div class="budget-block">
+          <div class="budget-block" id="spot-budget-block">
             <div class="budget-head">
               <label class="field-label" for="spot-budget-slider">Max budget</label>
               <span class="budget-val" id="spot-budget-val">4.5M DKK</span>
@@ -122,8 +127,8 @@
           </div>
 
           <label class="mini-check steiner-toggle" id="spot-steiner-wrap">
-            <input type="checkbox" id="spot-steiner-toggle" />
             <span>Rudolf Steiner schools only</span>
+            <input type="checkbox" role="switch" id="spot-steiner-toggle" />
           </label>
 
           <button
@@ -135,7 +140,7 @@
             <span class="customize-summary" id="spot-active-summary">
               30m rush commute · Bike 10m to school · 3+ rooms
             </span>
-            <span class="customize-caret" id="spot-filters-caret">Filters &amp; Map ▾</span>
+            <span class="customize-caret" id="spot-filters-caret">More filters</span>
           </button>
 
           <div class="customize-drawer" id="spot-filters-drawer" hidden>
@@ -143,20 +148,20 @@
               <span class="field-label">Scoring priorities</span>
               <div class="spot-toggles">
                 <label class="mini-check">
-                  <input type="checkbox" id="spot-prio-schools" checked />
                   <span>Top schools (≤ 10 min)</span>
+                  <input type="checkbox" role="switch" id="spot-prio-schools" checked />
                 </label>
                 <label class="mini-check">
-                  <input type="checkbox" id="spot-prio-parks" checked />
                   <span>Parks &amp; green spaces</span>
+                  <input type="checkbox" role="switch" id="spot-prio-parks" checked />
                 </label>
                 <label class="mini-check">
-                  <input type="checkbox" id="spot-prio-hospital" checked />
                   <span>Fast ER / hospital access</span>
+                  <input type="checkbox" role="switch" id="spot-prio-hospital" checked />
                 </label>
                 <label class="mini-check">
-                  <input type="checkbox" id="spot-prio-safety" checked />
                   <span>Watch-list area buffer</span>
+                  <input type="checkbox" role="switch" id="spot-prio-safety" checked />
                 </label>
               </div>
             </div>
@@ -226,8 +231,8 @@
                 <button type="button" class="seg-btn" data-akm="4">4 km</button>
               </div>
               <label class="mini-check drawer-check">
-                <input type="checkbox" id="spot-toggle-prev" checked />
                 <span>Also avoid prevention areas</span>
+                <input type="checkbox" role="switch" id="spot-toggle-prev" checked />
               </label>
             </div>
 
@@ -235,38 +240,43 @@
               <span class="field-label">Map layers</span>
               <div class="spot-toggles">
                 <label class="mini-check">
-                  <input type="checkbox" id="spot-toggle-houses" checked />
                   <span>Show home pins</span>
+                  <input type="checkbox" role="switch" id="spot-toggle-houses" checked />
                 </label>
                 <label class="mini-check">
-                  <input type="checkbox" id="spot-toggle-income" />
                   <span>Median income map</span>
+                  <input type="checkbox" role="switch" id="spot-toggle-income" />
                 </label>
                 <label class="mini-check">
-                  <input type="checkbox" id="spot-toggle-avoid" />
                   <span>Watch-list circles</span>
+                  <input type="checkbox" role="switch" id="spot-toggle-avoid" />
                 </label>
               </div>
             </div>
           </div>
+
+          <button type="button" class="edit-done-btn" id="spot-edit-done">Show homes</button>
         </div>
 
         <div class="homes-section">
           <div class="homes-header">
             <div class="homes-title-group">
               <span class="homes-count" id="spot-houses-title">Matching homes</span>
-              <button type="button" class="saved-filter-btn" id="spot-saved-btn" hidden>
-                Saved (0)
+              <button type="button" class="saved-filter-btn" id="spot-saved-btn" aria-pressed="false" hidden>
+                Saved 0
               </button>
             </div>
-            <select class="sort-select" id="spot-sort-select" aria-label="Sort homes">
-              <option value="fit" id="spot-sort-fit-option">Best fit</option>
-              <option value="price">Lowest price</option>
-              <option value="commute" id="spot-sort-commute-option">Fastest to work</option>
-            </select>
+            <div class="sort-wrap">
+              <span class="sort-label" id="spot-sort-label" aria-hidden="true">Best fit</span>
+              <select class="sort-select" id="spot-sort-select" aria-label="Sort homes">
+                <option value="fit" id="spot-sort-fit-option">Best fit</option>
+                <option value="price">Lowest price</option>
+                <option value="commute" id="spot-sort-commute-option">Fastest to work</option>
+              </select>
+            </div>
           </div>
           <div class="homes-list" id="spot-houses-list"></div>
-          <p class="tap-tip" id="spot-tap-tip">Tap anywhere on the map to inspect a neighborhood, or drag the purple <strong>W</strong> pin to move work.</p>
+          <p class="tap-tip" id="spot-tap-tip">Tap the map to check any neighborhood, or drag the purple <strong>W</strong> pin to move work.</p>
         </div>
       </div>
 
@@ -332,11 +342,7 @@
       </div>
     </aside>
 
-    <div class="map-legend-pill desktop-only" id="map-legend-pill">
-      <span id="legend-low-label">Avoid / Over budget</span>
-      <span class="spot-grad-bar"></span>
-      <span id="legend-high-label">Great fit</span>
-    </div>
+    <div class="map-legend" id="map-legend-pill" role="note" aria-label="Map legend"></div>
 
     <div class="probe-pill" id="probe-pill" hidden>
       <span class="probe-dot"></span>
@@ -361,7 +367,7 @@
             <div class="setup-header-right">
               <span class="setup-step-badge" id="setup-step-badge">1 / 2</span>
               <button type="button" class="setup-close-btn" id="setup-close-btn" aria-label="Skip setup">
-                ✕
+                <span aria-hidden="true">✕</span>
               </button>
             </div>
           </div>
@@ -371,7 +377,7 @@
           </div>
           <h2 class="setup-title" id="setup-title" tabindex="-1">Who is this home for?</h2>
           <p class="setup-subtitle" id="setup-subtitle">
-            Pick one to load smart defaults — you can adjust everything anytime.
+            Pick one to load sensible defaults. You can change anything later.
           </p>
         </div>
 
@@ -489,8 +495,8 @@
           Resets your setup profile, filters, map layers, and map position on this device and starts fresh.
         </p>
         <label class="mini-check reset-saved-check" id="reset-saved-wrap" hidden>
-          <input type="checkbox" id="reset-include-saved" checked />
           <span id="reset-saved-label">Also clear saved homes</span>
+          <input type="checkbox" role="switch" id="reset-include-saved" checked />
         </label>
         <div class="reset-actions">
           <button type="button" class="setup-btn-ghost" id="reset-cancel-btn">Cancel</button>

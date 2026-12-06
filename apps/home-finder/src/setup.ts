@@ -6,6 +6,7 @@ import type {
   SearchProfileId,
 } from "./engine/livability.ts";
 import type { CommuteMode } from "./engine/transit.ts";
+import { bindSegmentedControl, syncSegGroup } from "./ui/segmented.ts";
 
 export const DANISH_WORK_HUBS: readonly [string, number, number][] = [
   ["Copenhagen Center", 55.6761, 12.5683],
@@ -536,16 +537,16 @@ export class SetupModalController {
       }
     });
 
-    this.bindSeg(this.commuteModeGroupEl, "cmode", (val) => {
+    bindSegmentedControl(this.commuteModeGroupEl, "cmode", (val) => {
       this.draft.commuteMode = val as CommuteMode;
     });
-    this.bindSeg(this.commuteMinGroupEl, "cmin", (val) => {
+    bindSegmentedControl(this.commuteMinGroupEl, "cmin", (val) => {
       this.draft.maxCommuteMin = Number(val);
     });
-    this.bindSeg(this.homeTypeGroupEl, "htype", (val) => {
+    bindSegmentedControl(this.homeTypeGroupEl, "htype", (val) => {
       this.draft.homeType = val as HomeTypeFilter;
     });
-    this.bindSeg(this.roomsGroupEl, "rooms", (val) => {
+    bindSegmentedControl(this.roomsGroupEl, "rooms", (val) => {
       this.draft.minRooms = Number(val);
     });
 
@@ -635,21 +636,6 @@ export class SetupModalController {
     });
   }
 
-  private bindSeg(container: HTMLElement, attr: string, onSelect: (val: string) => void): void {
-    container.addEventListener("click", (ev) => {
-      const btn = (ev.target as HTMLElement).closest<HTMLButtonElement>(".seg-btn");
-      if (!btn) return;
-      const val = btn.dataset[attr];
-      if (val === undefined) return;
-      container.querySelectorAll<HTMLButtonElement>(".seg-btn").forEach((b) => {
-        const active = b === btn;
-        b.classList.toggle("active", active);
-        b.setAttribute("aria-pressed", String(active));
-      });
-      onSelect(val);
-    });
-  }
-
   private selectProfile(id: SearchProfileId): void {
     if (this.draft.profile !== id || this.switchedProfile) {
       this.switchedProfile = true;
@@ -687,7 +673,7 @@ export class SetupModalController {
     if (matches.length === 0) {
       const empty = document.createElement("div");
       empty.className = "work-sug-empty";
-      empty.textContent = "Not in quick list — pick a city pill below or drag the pin on the map afterwards.";
+      empty.textContent = "Not in the quick list. Pick a city below, or drag the pin on the map later.";
       this.workSuggestionsEl.appendChild(empty);
       this.workSuggestionsEl.hidden = false;
       return;
@@ -740,30 +726,14 @@ export class SetupModalController {
     this.syncQuickCityHighlight();
 
     this.commuteModeGroupEl.setAttribute("aria-label", senior ? "Travel mode" : "Commute mode");
-    this.commuteModeGroupEl.querySelectorAll<HTMLButtonElement>(".seg-btn").forEach((b) => {
-      const active = b.dataset.cmode === this.draft.commuteMode;
-      b.classList.toggle("active", active);
-      b.setAttribute("aria-pressed", String(active));
-    });
-    this.commuteMinGroupEl.querySelectorAll<HTMLButtonElement>(".seg-btn").forEach((b) => {
-      const active = Number(b.dataset.cmin) === this.draft.maxCommuteMin;
-      b.classList.toggle("active", active);
-      b.setAttribute("aria-pressed", String(active));
-    });
+    syncSegGroup(this.commuteModeGroupEl, "cmode", this.draft.commuteMode);
+    syncSegGroup(this.commuteMinGroupEl, "cmin", this.draft.maxCommuteMin);
     const budgetM = this.draft.maxBudgetDkk / 1_000_000;
     this.budgetSlider.value = budgetM.toFixed(1);
     this.budgetValEl.textContent = `${budgetM.toFixed(1)}M DKK`;
 
-    this.homeTypeGroupEl.querySelectorAll<HTMLButtonElement>(".seg-btn").forEach((b) => {
-      const active = b.dataset.htype === this.draft.homeType;
-      b.classList.toggle("active", active);
-      b.setAttribute("aria-pressed", String(active));
-    });
-    this.roomsGroupEl.querySelectorAll<HTMLButtonElement>(".seg-btn").forEach((b) => {
-      const active = Number(b.dataset.rooms) === this.draft.minRooms;
-      b.classList.toggle("active", active);
-      b.setAttribute("aria-pressed", String(active));
-    });
+    syncSegGroup(this.homeTypeGroupEl, "htype", this.draft.homeType);
+    syncSegGroup(this.roomsGroupEl, "rooms", this.draft.minRooms);
 
     this.prioChipsEl.querySelectorAll<HTMLButtonElement>(".prio-chip").forEach((btn) => {
       const key = btn.dataset.prio as keyof LivabilityPriorities | undefined;
@@ -789,7 +759,7 @@ export class SetupModalController {
 
     if (nextStep === 1) {
       this.titleEl.textContent = "Who is this home for?";
-      this.subtitleEl.textContent = "Pick one to load smart defaults — you can adjust everything anytime.";
+      this.subtitleEl.textContent = "Pick one to load sensible defaults. You can change anything later.";
       this.secondaryBtn.textContent = this.firstVisit ? "Skip" : "Cancel";
       this.primaryBtn.textContent = "Continue →";
       this.syncStep1Ui();

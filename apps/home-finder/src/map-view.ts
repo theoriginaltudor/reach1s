@@ -1,5 +1,6 @@
 import maplibregl from "maplibre-gl";
 import type { SchoolRecord } from "./engine/schools.ts";
+import { FIT_GOOD_MIN, FIT_GREAT_MIN } from "./format.ts";
 
 export type HomeFinderMode = "spot" | "schools";
 
@@ -44,6 +45,12 @@ type RasterImageUpdate = {
 
 export function isMobileViewport(): boolean {
   return window.matchMedia("(max-width: 720px)").matches;
+}
+
+/** Reads a color token from `:root` so map paint matches the CSS (fit pills, legend). */
+function cssToken(name: string, fallback: string): string {
+  const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  return v || fallback;
 }
 
 export class HomeFinderMapView {
@@ -95,8 +102,18 @@ export class HomeFinderMapView {
       center,
       zoom,
       style: "https://tiles.openfreemap.org/styles/positron",
+      attributionControl: false,
     });
+    // Zoom buttons are hidden on phones via CSS (pinch is available there); the compact
+    // attribution is moved clear of the bottom sheet by CSS as well.
     this.map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
+    this.map.addControl(new maplibregl.AttributionControl({ compact: true }), "bottom-right");
+    this.map.once("idle", () => {
+      this.map
+        .getContainer()
+        .querySelector(".maplibregl-ctrl-attrib.maplibregl-compact-show")
+        ?.classList.remove("maplibregl-compact-show");
+    });
 
     this.markers = {
       spot: this.createMarker("work-marker", "spot", initialCoords.spot),
@@ -216,9 +233,9 @@ export class HomeFinderMapView {
         "circle-color": [
           "match",
           ["get", "band"],
-          3, "#facc15",
-          2, "#34d399",
-          1, "#60a5fa",
+          3, cssToken("--band-3", "#facc15"),
+          2, cssToken("--band-2", "#34d399"),
+          1, cssToken("--band-1", "#60a5fa"),
           "#94a3b8",
         ],
         "circle-stroke-color": ["case", ["==", ["get", "q"], 1], "#0f172a", "#ffffff"],
@@ -376,9 +393,9 @@ export class HomeFinderMapView {
         "circle-color": [
           "step",
           ["get", "score"],
-          "#f59e0b",
-          58, "#84cc16",
-          75, "#10b981",
+          cssToken("--fit-mixed", "#f59e0b"),
+          FIT_GOOD_MIN, cssToken("--fit-good", "#84cc16"),
+          FIT_GREAT_MIN, cssToken("--fit-great", "#10b981"),
         ],
         "circle-stroke-color": "#ffffff",
         "circle-stroke-width": 1.8,
@@ -561,10 +578,23 @@ export class HomeFinderMapView {
     }
   }
 
-  easeTo(lon: number, lat: number, zoom: number, duration = 500, keepHigherZoom = false): void {
-    const padding = isMobileViewport()
-      ? { top: 56, bottom: 90, left: 16, right: 16 }
-      : { top: 24, bottom: 24, left: 372, right: 24 };
+  /**
+   * `roomForPopup` pushes the target lower on phones so a popup anchored above it
+   * clears the top bar.
+   */
+  easeTo(
+    lon: number,
+    lat: number,
+    zoom: number,
+    duration = 500,
+    keepHigherZoom = false,
+    roomForPopup = false,
+  ): void {
+    const mobile = isMobileViewport();
+    const popupTop = roomForPopup ? Math.min(360, Math.round(window.innerHeight * 0.4)) : 0;
+    const padding = mobile
+      ? { top: 64 + popupTop, bottom: 140, left: 16, right: 16 }
+      : { top: 24 + (roomForPopup ? 200 : 0), bottom: 24, left: 372, right: 24 };
     this.map.easeTo({
       center: [lon, lat],
       zoom: keepHigherZoom ? Math.max(this.map.getZoom(), zoom) : zoom,

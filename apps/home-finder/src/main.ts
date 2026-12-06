@@ -1,5 +1,5 @@
 import "./style.css";
-import { KM_PER_DEG_LAT, approxDistKm, type TrafficProfileId } from "@reach1s/core";
+import { approxDistKm, type TrafficProfileId } from "@reach1s/core";
 import type {
   ReachableSchool,
   SchoolFilterOptions,
@@ -19,17 +19,23 @@ import type {
   ScoredHouse,
   SearchProfileId,
 } from "./engine/livability.ts";
-import type { CommuteMode, TransitReliabilityTier } from "./engine/transit.ts";
-import { HomeFinderMapView, isMobileViewport, type HomeFinderMode } from "./map-view.ts";
+import type { CommuteMode } from "./engine/transit.ts";
 import {
-  DANISH_WORK_HUBS,
+  commuteModeWord,
+  fmtCount,
+  fmtDkk,
+  makeCircleRing,
+  nearestDanishPlace,
+} from "./format.ts";
+import { HomeFinderMapView, isMobileViewport, type HomeFinderMode } from "./map-view.ts";
+import { createPinGate } from "./pin-gate.ts";
+import {
   SetupModalController,
   createDefaultsForProfile,
   formatHubDisplayName,
   getProfilePreset,
   isCustomizedProfile,
   isSeniorProfile,
-  resolveWorkHubQuery,
   type SetupPreferences,
 } from "./setup.ts";
 import {
@@ -40,6 +46,23 @@ import {
   saveSavedHouseIds,
   type PersistedAppState,
 } from "./storage.ts";
+import { describeResults, renderHomeList } from "./ui/home-list.ts";
+import { renderLegend } from "./ui/legend.ts";
+import {
+  POPUP_SAVE_BTN_ID,
+  buildAvoidPopupHtml,
+  buildHousePopup,
+  buildNeighborhoodPopup,
+  buildSchoolPopupHtml,
+  syncSaveButton,
+  type PopupContext,
+} from "./ui/popups.ts";
+import { MobileSheet } from "./ui/mobile-sheet.ts";
+import { renderQueryChips } from "./ui/query-chips.ts";
+import { initResetDialog } from "./ui/reset-dialog.ts";
+import { renderSchoolList } from "./ui/school-list.ts";
+import { bindSegmentedControl, syncSegGroup } from "./ui/segmented.ts";
+import { initWorkSearch } from "./ui/work-search.ts";
 import type { WorkerRequest, WorkerResponse } from "./worker.ts";
 
 const DATA_BASE = (import.meta.env.VITE_DATA_BASE_URL ?? "/data").replace(/\/$/, "");
@@ -63,10 +86,12 @@ const SCHOOL_AREAS = [
   { name: "Odense", lat: 55.398, lon: 10.388, zoom: 12.0 },
 ];
 
-const MODE_SUBTITLES: Record<HomeFinderMode, string> = {
-  spot: "Family Home Finder · Denmark",
-  schools: "Schools Explorer · 1,228 Official Schools",
+const SCHOOLS_SUBTITLE = "Schools Explorer · 1,228 official schools";
+const MODE_TITLES: Record<HomeFinderMode, string> = {
+  spot: "Home Finder",
+  schools: "Schools",
 };
+const PAGE_SIZE = 35;
 
 const TRAFFIC_SUMMARY_LABELS: Record<TrafficProfileId, string> = {
   "morning-peak": "08:00 rush",
@@ -76,222 +101,127 @@ const TRAFFIC_SUMMARY_LABELS: Record<TrafficProfileId, string> = {
   "free-flow": "no traffic",
 };
 
-function nearestDanishPlace(lat: number, lon: number): string {
-  let best = "Denmark";
-  let bestDist = Infinity;
-  for (const [name, la, lo] of DANISH_WORK_HUBS) {
-    const d = approxDistKm(lat, lon, la, lo);
-    if (d < bestDist) {
-      bestDist = d;
-      best = name;
-    }
-  }
-  return bestDist < 10 ? best : `Near ${best}`;
-}
+const $ = <T extends HTMLElement = HTMLElement>(id: string): T => document.getElementById(id) as T;
 
-function fmtDkk(dkk: number): string {
-  if (dkk >= 1_000_000) return `${(dkk / 1_000_000).toFixed(2).replace(/\.?0+$/, "")}M`;
-  return `${Math.round(dkk / 1000)}k`;
-}
+const loadingToastEl = $("loading-toast");
+const statusText = $("status-text");
+const spinner = $("spinner");
+const hudEl = $("hud");
+const hudBrandRowEl = $("hud-brand-row");
+const hudSubtitleEl = $("hud-subtitle");
+const sheetToggleBtn = $("sheet-toggle");
+const sheetSummaryEl = $("sheet-summary");
+const sheetChevronEl = $("sheet-chevron");
+const queryChipsEl = $("spot-query-chips");
+const mobileBarEl = $("mobile-bar");
+const mobileBrandEl = $("mobile-brand");
+const mobileTitleEl = $("mobile-title");
+const mobileLatencyEl = $("mobile-latency");
+const hudBrandTriggerEl = $("hud-brand-trigger");
+const mapLegendEl = $("map-legend-pill");
+const probePill = $("probe-pill");
+const probeText = $("probe-text");
 
-function escapeHtml(s: string): string {
-  return s.replace(/[&<>"']/g, (c) =>
-    c === "&" ? "&amp;" : c === "<" ? "&lt;" : c === ">" ? "&gt;" : c === '"' ? "&quot;" : "&#39;",
-  );
-}
+const toolsMenuWrapEl = $("tools-menu-wrap");
+const toolsMenuBtn = $("tools-menu-btn");
+const toolsDropdownEl = $("tools-dropdown");
+const toolsSpotSubEl = $("tools-spot-sub");
 
-function homeTypeLabel(t: 0 | 1 | 2): string {
-  return t === 2 ? "Apartment" : t === 1 ? "Townhouse" : "House";
-}
+const panelSpotEl = $("panel-spot");
+const panelSchoolsEl = $("panel-schools");
 
-function reliabilityInfo(tier: TransitReliabilityTier): {
-  short: string;
-  detail: string;
-  cls: string;
-} | null {
-  if (tier === 3) return { short: "Reliable", detail: "Reliable (Metro / S-tog)", cls: "rel-high" };
-  if (tier === 2) return { short: "Usually on time", detail: "Usually on time (Bus / Letbane)", cls: "rel-mid" };
-  if (tier === 1) return { short: "Delays common", detail: "Delays common (DSB Regional / IC)", cls: "rel-low" };
-  return null;
-}
+const spotControlsEl = $("spot-controls");
+const spotEditDoneBtn = $<HTMLButtonElement>("spot-edit-done");
+const spotProfileBadgeEl = $("spot-profile-badge");
+const spotOpenSetupBtn = $("spot-open-setup-btn");
+const workSearchWrapEl = $("work-search-wrap");
+const workSearchLabelEl = $("work-search-label");
+const workDotIconEl = $("work-dot-icon");
+const workSearchInput = $<HTMLInputElement>("work-search-input");
+const workSuggestionsEl = $("work-suggestions");
+const spotCommuteModeGroupEl = $("spot-commute-mode-group");
+const spotBudgetBlockEl = $("spot-budget-block");
+const spotBudgetSlider = $<HTMLInputElement>("spot-budget-slider");
+const spotBudgetValEl = $("spot-budget-val");
+const spotHomeTypeGroupEl = $("spot-hometype-group");
+const spotSteinerWrapEl = $("spot-steiner-wrap");
+const spotFiltersToggleBtn = $("spot-filters-toggle");
+const spotFiltersCaretEl = $("spot-filters-caret");
+const spotActiveSummaryEl = $("spot-active-summary");
+const spotFiltersDrawerEl = $("spot-filters-drawer");
+const spotPrioSchools = $<HTMLInputElement>("spot-prio-schools");
+const spotPrioParks = $<HTMLInputElement>("spot-prio-parks");
+const spotPrioHospital = $<HTMLInputElement>("spot-prio-hospital");
+const spotPrioSafety = $<HTMLInputElement>("spot-prio-safety");
+const spotCommuteLabelEl = $("spot-commute-label");
+const spotCommuteGroupEl = $("spot-commute-group");
+const spotTrafficFieldEl = $("spot-traffic-field");
+const spotTrafficLabelEl = $("spot-traffic-label");
+const spotTrafficGroupEl = $("spot-traffic-group");
+const spotRoomsGroupEl = $("spot-rooms-group");
+const spotSchModeFieldEl = $("spot-schmode-field");
+const spotSchModeGroupEl = $("spot-schmode-group");
+const spotTierFieldEl = $("spot-tier-field");
+const spotTierGroupEl = $("spot-tier-group");
+const spotSchTypeFieldEl = $("spot-schtype-field");
+const spotSchTypeGroupEl = $("spot-schtype-group");
+const spotSteinerToggle = $<HTMLInputElement>("spot-steiner-toggle");
+const spotAvoidFieldEl = $("spot-avoid-field");
+const spotAvoidGroupEl = $("spot-avoid-group");
+const spotTogglePrev = $<HTMLInputElement>("spot-toggle-prev");
+const spotToggleHouses = $<HTMLInputElement>("spot-toggle-houses");
+const spotToggleIncome = $<HTMLInputElement>("spot-toggle-income");
+const spotToggleAvoid = $<HTMLInputElement>("spot-toggle-avoid");
+const spotHousesTitleEl = $("spot-houses-title");
+const spotSavedBtn = $("spot-saved-btn");
+const spotSortSelect = $<HTMLSelectElement>("spot-sort-select");
+const spotSortLabelEl = $("spot-sort-label");
+const spotSortFitOption = $<HTMLOptionElement>("spot-sort-fit-option");
+const spotSortCommuteOption = $<HTMLOptionElement>("spot-sort-commute-option");
+const spotHousesListEl = $("spot-houses-list");
+const spotTapTipEl = $("spot-tap-tip");
 
-function commuteModeWord(mode: CommuteMode): string {
-  return mode === "transit" ? "transit" : mode === "bike_transit" ? "bike+train" : "drive";
-}
+const schoolModeGroupEl = $("school-mode-group");
+const schoolTimeGroupEl = $("school-time-group");
+const schoolTypeGroupEl = $("school-type-group");
+const schoolRankGroupEl = $("school-rank-group");
+const schoolTierGroupEl = $("school-tier-group");
+const schoolZoneSummaryEl = $("school-zone-summary");
+const schoolHomeTitleEl = $("school-home-title");
+const schoolHomeBadgeEl = $("school-home-badge");
+const schoolListEl = $("school-list");
+const schoolCityButtonsEl = $("school-city-buttons");
 
-function makeCircleRing(lat: number, lon: number, radiusKm: number, steps = 36): number[][] {
-  const cosLat = Math.cos((lat * Math.PI) / 180);
-  const dLat = radiusKm / KM_PER_DEG_LAT;
-  const dLon = radiusKm / (KM_PER_DEG_LAT * cosLat);
-  const pts: number[][] = [];
-  for (let i = 0; i <= steps; i++) {
-    const a = (i / steps) * Math.PI * 2;
-    pts.push([lon + Math.cos(a) * dLon, lat + Math.sin(a) * dLat]);
-  }
-  return pts;
-}
 
-interface PinGate {
-  send(lat: number, lon: number, canSend: boolean): void;
-  finish(stillActive: boolean): void;
-  reset(): void;
-}
+// ---------------------------------------------------------------------------
+// Mobile shell: bottom sheet, search editing, View menu placement
+// ---------------------------------------------------------------------------
 
-function createPinGate(dispatch: (lat: number, lon: number) => void): PinGate {
-  let busy = false;
-  let queued: { lat: number; lon: number } | null = null;
-  return {
-    send(lat, lon, canSend) {
-      if (!canSend || busy) {
-        queued = { lat, lon };
-        return;
-      }
-      busy = true;
-      queued = null;
-      dispatch(lat, lon);
+const mobileSheet = new MobileSheet(
+  {
+    hud: hudEl,
+    toggleBtn: sheetToggleBtn,
+    chevron: sheetChevronEl,
+    chips: queryChipsEl,
+    scroller: panelSpotEl,
+    doneBtn: spotEditDoneBtn,
+    chipTargets: {
+      work: workSearchWrapEl,
+      mode: spotCommuteModeGroupEl,
+      budget: spotBudgetBlockEl,
+      type: spotHomeTypeGroupEl,
+      edit: spotControlsEl,
     },
-    finish(stillActive) {
-      busy = false;
-      if (queued && stillActive) {
-        const next = queued;
-        queued = null;
-        busy = true;
-        dispatch(next.lat, next.lon);
-      }
-    },
-    reset() {
-      busy = false;
-      queued = null;
-    },
-  };
-}
+    toolsMenu: toolsMenuWrapEl,
+    toolsMobileHost: mobileBarEl,
+    toolsDesktopHost: hudBrandRowEl,
+  },
+  () => syncQueryChips(),
+);
 
-function bindSegmentedControl(
-  container: HTMLElement,
-  attr: string,
-  onSelect: (val: string) => void,
-): void {
-  container.addEventListener("click", (ev) => {
-    const btn = (ev.target as HTMLElement).closest<HTMLButtonElement>(".seg-btn");
-    if (!btn) return;
-    const val = btn.dataset[attr];
-    if (val === undefined) return;
-    container.querySelectorAll<HTMLButtonElement>(".seg-btn").forEach((b) => {
-      const active = b === btn;
-      b.classList.toggle("active", active);
-      b.setAttribute("aria-pressed", String(active));
-    });
-    onSelect(val);
-  });
-}
-
-function syncSegGroup(container: HTMLElement, attr: string, value: string | number): void {
-  const target = String(value);
-  container.querySelectorAll<HTMLButtonElement>(".seg-btn").forEach((b) => {
-    const active = b.dataset[attr] === target;
-    b.classList.toggle("active", active);
-    b.setAttribute("aria-pressed", String(active));
-  });
-}
-
-const loadingToastEl = document.getElementById("loading-toast")!;
-const statusText = document.getElementById("status-text")!;
-const spinner = document.getElementById("spinner")!;
-const hudEl = document.getElementById("hud")!;
-const hudSubtitleEl = document.getElementById("hud-subtitle")!;
-const sheetToggleBtn = document.getElementById("sheet-toggle")!;
-const sheetSummaryEl = document.getElementById("sheet-summary")!;
-const sheetChevronEl = document.getElementById("sheet-chevron")!;
-const mobileBrandEl = document.getElementById("mobile-brand")!;
-const mobileLatencyEl = document.getElementById("mobile-latency")!;
-const mobileLegendEl = document.getElementById("mobile-legend")!;
-const hudBrandTriggerEl = document.getElementById("hud-brand-trigger")!;
-const mapLegendPillEl = document.getElementById("map-legend-pill")!;
-const legendLowLabelEl = document.getElementById("legend-low-label")!;
-const legendHighLabelEl = document.getElementById("legend-high-label")!;
-const probePill = document.getElementById("probe-pill")!;
-const probeText = document.getElementById("probe-text")!;
-
-const toolsMenuBtn = document.getElementById("tools-menu-btn")!;
-const toolsDropdownEl = document.getElementById("tools-dropdown")!;
-const toolsSpotSubEl = document.getElementById("tools-spot-sub")!;
-
-const panelSpotEl = document.getElementById("panel-spot")!;
-const panelSchoolsEl = document.getElementById("panel-schools")!;
-
-const spotProfileBadgeEl = document.getElementById("spot-profile-badge")!;
-const spotOpenSetupBtn = document.getElementById("spot-open-setup-btn")!;
-const workSearchLabelEl = document.getElementById("work-search-label")!;
-const workDotIconEl = document.getElementById("work-dot-icon")!;
-const workSearchInput = document.getElementById("work-search-input") as HTMLInputElement;
-const workSuggestionsEl = document.getElementById("work-suggestions")!;
-const spotCommuteModeGroupEl = document.getElementById("spot-commute-mode-group")!;
-const spotBudgetSlider = document.getElementById("spot-budget-slider") as HTMLInputElement;
-const spotBudgetValEl = document.getElementById("spot-budget-val")!;
-const spotHomeTypeGroupEl = document.getElementById("spot-hometype-group")!;
-const spotSteinerWrapEl = document.getElementById("spot-steiner-wrap")!;
-const spotFiltersToggleBtn = document.getElementById("spot-filters-toggle")!;
-const spotFiltersCaretEl = document.getElementById("spot-filters-caret")!;
-const spotActiveSummaryEl = document.getElementById("spot-active-summary")!;
-const spotFiltersDrawerEl = document.getElementById("spot-filters-drawer")!;
-const spotPrioSchools = document.getElementById("spot-prio-schools") as HTMLInputElement;
-const spotPrioParks = document.getElementById("spot-prio-parks") as HTMLInputElement;
-const spotPrioHospital = document.getElementById("spot-prio-hospital") as HTMLInputElement;
-const spotPrioSafety = document.getElementById("spot-prio-safety") as HTMLInputElement;
-const spotCommuteLabelEl = document.getElementById("spot-commute-label")!;
-const spotCommuteGroupEl = document.getElementById("spot-commute-group")!;
-const spotTrafficFieldEl = document.getElementById("spot-traffic-field")!;
-const spotTrafficLabelEl = document.getElementById("spot-traffic-label")!;
-const spotTrafficGroupEl = document.getElementById("spot-traffic-group")!;
-const spotRoomsGroupEl = document.getElementById("spot-rooms-group")!;
-const spotSchModeFieldEl = document.getElementById("spot-schmode-field")!;
-const spotSchModeGroupEl = document.getElementById("spot-schmode-group")!;
-const spotTierFieldEl = document.getElementById("spot-tier-field")!;
-const spotTierGroupEl = document.getElementById("spot-tier-group")!;
-const spotSchTypeFieldEl = document.getElementById("spot-schtype-field")!;
-const spotSchTypeGroupEl = document.getElementById("spot-schtype-group")!;
-const spotSteinerToggle = document.getElementById("spot-steiner-toggle") as HTMLInputElement;
-const spotAvoidFieldEl = document.getElementById("spot-avoid-field")!;
-const spotAvoidGroupEl = document.getElementById("spot-avoid-group")!;
-const spotTogglePrev = document.getElementById("spot-toggle-prev") as HTMLInputElement;
-const spotToggleHouses = document.getElementById("spot-toggle-houses") as HTMLInputElement;
-const spotToggleIncome = document.getElementById("spot-toggle-income") as HTMLInputElement;
-const spotToggleAvoid = document.getElementById("spot-toggle-avoid") as HTMLInputElement;
-const spotHousesTitleEl = document.getElementById("spot-houses-title")!;
-const spotSavedBtn = document.getElementById("spot-saved-btn")!;
-const spotSortSelect = document.getElementById("spot-sort-select") as HTMLSelectElement;
-const spotSortFitOption = document.getElementById("spot-sort-fit-option") as HTMLOptionElement;
-const spotSortCommuteOption = document.getElementById("spot-sort-commute-option") as HTMLOptionElement;
-const spotHousesListEl = document.getElementById("spot-houses-list")!;
-const spotTapTipEl = document.getElementById("spot-tap-tip")!;
-
-const schoolModeGroupEl = document.getElementById("school-mode-group")!;
-const schoolTimeGroupEl = document.getElementById("school-time-group")!;
-const schoolTypeGroupEl = document.getElementById("school-type-group")!;
-const schoolRankGroupEl = document.getElementById("school-rank-group")!;
-const schoolTierGroupEl = document.getElementById("school-tier-group")!;
-const schoolZoneSummaryEl = document.getElementById("school-zone-summary")!;
-const schoolHomeTitleEl = document.getElementById("school-home-title")!;
-const schoolHomeBadgeEl = document.getElementById("school-home-badge")!;
-const schoolListEl = document.getElementById("school-list")!;
-const schoolCityButtonsEl = document.getElementById("school-city-buttons")!;
-
-const resetOverlayEl = document.getElementById("reset-overlay")!;
-const resetSavedWrapEl = document.getElementById("reset-saved-wrap")!;
-const resetIncludeSaved = document.getElementById("reset-include-saved") as HTMLInputElement;
-const resetSavedLabelEl = document.getElementById("reset-saved-label")!;
-const resetCancelBtn = document.getElementById("reset-cancel-btn") as HTMLButtonElement;
-const resetConfirmBtn = document.getElementById("reset-confirm-btn") as HTMLButtonElement;
-
-function setMobileSheetExpanded(expanded: boolean): void {
-  hudEl.classList.toggle("expanded", expanded);
-  sheetToggleBtn.setAttribute("aria-expanded", String(expanded));
-  sheetChevronEl.textContent = expanded ? "Map ▾" : "Browse ▴";
-}
-
-sheetToggleBtn.addEventListener("click", () => {
-  setMobileSheetExpanded(!hudEl.classList.contains("expanded"));
-});
+// ---------------------------------------------------------------------------
+// State
+// ---------------------------------------------------------------------------
 
 const worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
 function postWorker(msg: WorkerRequest): void {
@@ -317,6 +247,7 @@ const initialDefaults = createDefaultsForProfile("family");
 let activeProfile: SearchProfileId = initialDefaults.profile;
 let workPlaceName = initialDefaults.workName;
 let trafficProfile: TrafficProfileId = initialDefaults.trafficProfile;
+let spotSubtitle = getProfilePreset(activeProfile).hudSubtitle;
 
 const spotQuery: LivabilityQuery = {
   workLat: initialDefaults.workLat,
@@ -340,6 +271,23 @@ const spotQuery: LivabilityQuery = {
 
 function activePriorities(): LivabilityPriorities {
   return spotQuery.priorities ?? { schools: true, parks: true, hospital: true, safetyBuffer: true };
+}
+
+function isEffectiveFamily(): boolean {
+  return activeProfile === "family" && activePriorities().schools;
+}
+
+function popupContext(): PopupContext {
+  const prios = activePriorities();
+  return {
+    prios,
+    senior: isSeniorProfile(activeProfile),
+    isEffectiveFamily: isEffectiveFamily(),
+    schoolMode: spotQuery.schoolMode,
+    steinerOnly: Boolean(spotQuery.steinerOnly),
+    minAvoidKm: spotQuery.minAvoidKm,
+    maxCommuteMin: spotQuery.maxCommuteMin,
+  };
 }
 
 function currentPreferences(): SetupPreferences {
@@ -381,17 +329,8 @@ function applyPreferences(prefs: SetupPreferences): void {
   spotQuery.includePrevention = prefs.includePrevention;
 }
 
-const urlParams = new URLSearchParams(window.location.search);
-if (urlParams.get("reset") === "1") {
-  clearAppStorage(true);
-  urlParams.delete("reset");
-  urlParams.delete("setup");
-  const cleanSearch = urlParams.toString();
-  const nextUrl = `${window.location.pathname}${cleanSearch ? `?${cleanSearch}` : ""}${window.location.hash}`;
-  window.history.replaceState(null, "", nextUrl);
-}
-
-function stripSetupQueryParam(): void {
+/** Removes `?setup` / `?reset` from the address bar without reloading. */
+function stripSetupQueryParams(): void {
   const params = new URLSearchParams(window.location.search);
   if (!params.has("setup") && !params.has("reset")) return;
   params.delete("setup");
@@ -399,6 +338,13 @@ function stripSetupQueryParam(): void {
   const cleanSearch = params.toString();
   const nextUrl = `${window.location.pathname}${cleanSearch ? `?${cleanSearch}` : ""}${window.location.hash}`;
   window.history.replaceState(null, "", nextUrl);
+}
+
+const initialParams = new URLSearchParams(window.location.search);
+const resetRequested = initialParams.get("reset") === "1";
+if (resetRequested) {
+  clearAppStorage(true);
+  stripSetupQueryParams();
 }
 
 const savedHouseIds = new Set<string>(loadSavedHouseIds());
@@ -420,12 +366,13 @@ if (savedState) {
 let setupCompleted = Boolean(savedState?.setupCompleted);
 let setupSkipped = Boolean(savedState?.skipped);
 let isResettingStorage = false;
-const forceSetup = urlParams.get("setup") === "1";
+const forceSetup = !resetRequested && initialParams.get("setup") === "1";
 const isFirstRunVisitor = !setupCompleted;
 const shouldOpenFirstRunSetup = !setupCompleted || forceSetup;
 let initialSpotDispatched = false;
 let latestSchoolZonesReqId = 0;
 let latestSchoolHomeReqId = 0;
+let latestInspectReqId = 0;
 
 let spotShowHouses = savedState ? savedState.spot.showHouses : true;
 let spotShowIncome = savedState ? savedState.spot.showIncome : false;
@@ -436,8 +383,12 @@ let lastSpotTotal = 0;
 let lastSpotDream = 0;
 let lastSpotRelaxedNote: string | null = null;
 let showSavedOnly = Boolean(savedState?.spot.showSavedOnly && savedHouseIds.size > 0);
-let spotVisibleLimit = 35;
+let spotVisibleLimit = PAGE_SIZE;
 let cachedAvoidDataset: AvoidAreasDataset | null = null;
+
+// ---------------------------------------------------------------------------
+// Persistence
+// ---------------------------------------------------------------------------
 
 function persistSaved(): void {
   if (isResettingStorage) return;
@@ -529,6 +480,28 @@ document.addEventListener("visibilitychange", () => {
   }
 });
 
+// ---------------------------------------------------------------------------
+// UI sync
+// ---------------------------------------------------------------------------
+
+function syncQueryChips(): void {
+  const senior = isSeniorProfile(activeProfile);
+  renderQueryChips(
+    queryChipsEl,
+    {
+      placeLabel: formatHubDisplayName(workPlaceName, senior),
+      pinLetter: senior ? "A" : "W",
+      commuteMode: spotQuery.commuteMode ?? "car",
+      maxCommuteMin: spotQuery.maxCommuteMin,
+      maxBudgetDkk: spotQuery.maxBudgetDkk,
+      homeType: spotQuery.homeType,
+      minRooms: spotQuery.minRooms,
+      steinerOnly: Boolean(spotQuery.steinerOnly) && activePriorities().schools,
+    },
+    mobileSheet.isEditing(),
+  );
+}
+
 function syncCustomizeSummary(): void {
   const mode = spotQuery.commuteMode ?? "car";
   const isTransit = mode !== "car";
@@ -552,9 +525,7 @@ function syncCustomizeSummary(): void {
         : `Max drive to ${targetNoun}`;
 
   const roomLbl = spotQuery.minRooms > 0 ? `${spotQuery.minRooms}+ rooms` : "any size";
-  const modeOrTraffic = isTransit
-    ? commuteModeWord(mode)
-    : TRAFFIC_SUMMARY_LABELS[trafficProfile];
+  const modeOrTraffic = isTransit ? commuteModeWord(mode) : TRAFFIC_SUMMARY_LABELS[trafficProfile];
 
   const extraParts: string[] = [];
   if (prios.schools) {
@@ -574,27 +545,35 @@ function syncCustomizeSummary(): void {
   spotActiveSummaryEl.textContent = [`${spotQuery.maxCommuteMin}m ${modeOrTraffic}`, ...extraParts, roomLbl]
     .filter(Boolean)
     .join(" · ");
+  syncQueryChips();
+}
+
+/** Panel chrome that depends only on the active mode. */
+function syncModeChrome(): void {
+  hudSubtitleEl.textContent = appMode === "spot" ? spotSubtitle : SCHOOLS_SUBTITLE;
+  mobileTitleEl.textContent = MODE_TITLES[appMode];
+  panelSpotEl.hidden = appMode !== "spot";
+  panelSchoolsEl.hidden = appMode !== "schools";
+  queryChipsEl.hidden = appMode !== "spot";
+  hudEl.dataset.mode = appMode;
+  toolsDropdownEl.querySelectorAll<HTMLButtonElement>(".tools-item[data-mode]").forEach((el) => {
+    const active = el.dataset.mode === appMode;
+    el.classList.toggle("active", active);
+    el.setAttribute("aria-current", String(active));
+  });
 }
 
 function syncUiFromState(): void {
   const prios = activePriorities();
   const senior = isSeniorProfile(activeProfile);
   const customized = isCustomizedProfile(activeProfile, prios);
-  const isEffectiveFamily = activeProfile === "family" && prios.schools;
+  const familyFit = isEffectiveFamily();
   const preset = getProfilePreset(activeProfile);
-  const subtitle =
-    activeProfile === "family" && !prios.schools
-      ? "Home Finder · Denmark"
-      : preset.hudSubtitle;
-  MODE_SUBTITLES.spot = subtitle;
-  hudSubtitleEl.textContent = MODE_SUBTITLES[appMode];
-  panelSpotEl.hidden = appMode !== "spot";
-  panelSchoolsEl.hidden = appMode !== "schools";
-  toolsDropdownEl.querySelectorAll<HTMLButtonElement>(".tools-item[data-mode]").forEach((el) => {
-    el.classList.toggle("active", el.dataset.mode === appMode);
-  });
+  spotSubtitle =
+    activeProfile === "family" && !prios.schools ? "Home Finder · Denmark" : preset.hudSubtitle;
+  syncModeChrome();
 
-  toolsSpotSubEl.textContent = isEffectiveFamily
+  toolsSpotSubEl.textContent = familyFit
     ? "Commute, schools, parks, ER & homes"
     : senior
       ? "Area travel, budget, ER & parks"
@@ -616,20 +595,14 @@ function syncUiFromState(): void {
   spotCommuteModeGroupEl.setAttribute("aria-label", senior ? "Travel mode" : "Commute mode");
   spotTrafficLabelEl.textContent = senior ? "Road traffic" : "Commute traffic";
 
-  spotSortFitOption.textContent = isEffectiveFamily ? "Best family fit" : "Best fit";
+  spotSortFitOption.textContent = familyFit ? "Best family fit" : "Best fit";
   spotSortCommuteOption.textContent = senior ? "Closest to area" : "Fastest to work";
   spotSortSelect.value = spotQuery.sortBy;
+  syncSortLabel();
 
   spotTapTipEl.innerHTML = senior
-    ? "Tap anywhere on the map to inspect a neighborhood, or drag the purple <strong>A</strong> pin to move your preferred area."
-    : "Tap anywhere on the map to inspect a neighborhood, or drag the purple <strong>W</strong> pin to move work.";
-
-  legendLowLabelEl.textContent = prios.safetyBuffer ? "Avoid / Over budget" : "Slow / Over budget";
-  legendHighLabelEl.textContent = isEffectiveFamily
-    ? "Great for families"
-    : activeProfile === "single" && !customized
-      ? "Fast & in budget"
-      : "Great fit";
+    ? "Tap the map to check any neighborhood, or drag the purple <strong>A</strong> pin to move your preferred area."
+    : "Tap the map to check any neighborhood, or drag the purple <strong>W</strong> pin to move work.";
 
   syncSegGroup(spotCommuteModeGroupEl, "cmode", spotQuery.commuteMode ?? "car");
   syncSegGroup(spotHomeTypeGroupEl, "htype", spotQuery.homeType);
@@ -668,6 +641,11 @@ function syncUiFromState(): void {
   syncMapModeVisibility();
 }
 
+/** The visible sort pill mirrors the (transparent, 16px) native select laid over it. */
+function syncSortLabel(): void {
+  spotSortLabelEl.textContent = spotSortSelect.selectedOptions[0]?.textContent ?? "Sort";
+}
+
 function syncSchoolCityHighlight(): void {
   const buttons = [...schoolCityButtonsEl.querySelectorAll<HTMLButtonElement>(".preset-btn")];
   buttons.forEach((btn, idx) => {
@@ -678,6 +656,10 @@ function syncSchoolCityHighlight(): void {
     btn.classList.toggle("active", active);
   });
 }
+
+// ---------------------------------------------------------------------------
+// Worker requests
+// ---------------------------------------------------------------------------
 
 const schoolHomeGate = createPinGate((lat, lon) => {
   const reqId = ++requestSeq;
@@ -703,7 +685,30 @@ const spotGate = createPinGate((lat, lon) => {
   });
 });
 
+/** Any in-flight neighborhood inspect result is dropped once another popup takes over. */
+function cancelPendingInspect(): void {
+  latestInspectReqId = -1;
+}
+
+function requestInspect(lat: number, lon: number): void {
+  const reqId = ++requestSeq;
+  latestInspectReqId = reqId;
+  postWorker({
+    type: "livability-inspect",
+    requestId: reqId,
+    lat,
+    lon,
+    query: { ...spotQuery, savedIds: [...savedHouseIds] },
+    trafficProfileId: trafficProfile,
+  });
+}
+
 let schoolMoveDebounce: number | null = null;
+
+function closeToolsMenu(): void {
+  toolsDropdownEl.hidden = true;
+  toolsMenuBtn.setAttribute("aria-expanded", "false");
+}
 
 const mapView = new HomeFinderMapView(
   "map",
@@ -713,19 +718,12 @@ const mapView = new HomeFinderMapView(
   },
   {
     onMapClick(lat, lon, hitInteractiveDot) {
-      toolsDropdownEl.hidden = true;
-      toolsMenuBtn.setAttribute("aria-expanded", "false");
+      closeToolsMenu();
       workSuggestionsEl.hidden = true;
 
       if (appMode === "spot") {
         if (hitInteractiveDot || !workerReady || !livabilityReady) return;
-        postWorker({
-          type: "livability-inspect",
-          lat,
-          lon,
-          query: { ...spotQuery, savedIds: [...savedHouseIds] },
-          trafficProfileId: trafficProfile,
-        });
+        requestInspect(lat, lon);
       } else {
         if (hitInteractiveDot) return;
         requestSchoolHome(lat, lon, true);
@@ -747,12 +745,8 @@ const mapView = new HomeFinderMapView(
     onMarkerDrag(mode, lat, lon, ended) {
       if (appMode !== mode) return;
       if (mode === "spot") {
-        if (ended) {
-          workPlaceName = nearestDanishPlace(lat, lon);
-          workSearchInput.value = formatHubDisplayName(workPlaceName, isSeniorProfile(activeProfile));
-        }
-        requestSpotSpread(lat, lon, false);
-        if (ended) persistAppState();
+        if (ended) setWorkLocation(nearestDanishPlace(lat, lon), lat, lon, { moveMarker: false });
+        else requestSpotSpread(lat, lon, false);
       } else {
         requestSchoolHome(lat, lon, false);
         if (ended) {
@@ -771,21 +765,11 @@ const mapView = new HomeFinderMapView(
     },
     onAvoidDotClick(area) {
       if (appMode !== "spot") return;
-      const catLbl =
-        area.cat === "parallelsamfund"
-          ? "Official parallel society area (Dec 2025)"
-          : area.cat === "udsat"
-            ? "Official vulnerable residential area (Dec 2025)"
-            : "Official prevention area (Dec 2025)";
-      const bufRow = activePriorities().safetyBuffer
-        ? `Your buffer: ${spotQuery.minAvoidKm.toFixed(1)} km`
-        : "Watch-list buffer is off (enable in Filters & Map)";
+      cancelPendingInspect();
       mapView.showPopup(
         area.lon,
         area.lat,
-        `<div class="sp-title">${escapeHtml(area.n)}</div>
-         <div class="sp-sub">${escapeHtml(area.k)} · ${catLbl}</div>
-         <div class="sp-rows"><span>${bufRow}</span></div>`,
+        buildAvoidPopupHtml(area, { prios: activePriorities(), minAvoidKm: spotQuery.minAvoidKm }),
         10,
       );
     },
@@ -798,7 +782,7 @@ const mapView = new HomeFinderMapView(
       probePill.hidden = false;
       const medK = Math.round(props.medDisp / 1000);
       const wageK = Math.round(props.avgWage / 1000);
-      probeText.textContent = `${props.name}: Typical household income ${medK}k DKK/yr · Avg salary ${wageK}k`;
+      probeText.textContent = `${props.name}: typical household income ${medK}k DKK/yr · avg salary ${wageK}k`;
     },
   },
   {
@@ -808,21 +792,16 @@ const mapView = new HomeFinderMapView(
 );
 
 function syncMapModeVisibility(): void {
-  mapLegendPillEl.hidden = appMode !== "spot";
   mapView.syncMode(appMode, {
     showHouses: spotShowHouses,
     showIncome: spotShowIncome,
     showAvoid: spotShowAvoid,
   });
-
-  if (appMode === "spot") {
-    const lowWord = activePriorities().safetyBuffer ? "Avoid" : "Slow";
-    mobileLegendEl.innerHTML =
-      `<span><i class="swatch" style="background:#ef4444"></i>${lowWord}</span><span><i class="swatch" style="background:#10b981"></i>Ideal</span>`;
-  } else {
-    mobileLegendEl.innerHTML =
-      '<span><i class="swatch" style="background:#facc15"></i>Top</span><span><i class="swatch" style="background:#06b6d4"></i>Home</span>';
-  }
+  renderLegend(mapLegendEl, appMode, {
+    lowLabel: activePriorities().safetyBuffer ? "Avoid" : "Poor",
+    highLabel: "Ideal",
+    showHomes: spotShowHouses,
+  });
 }
 
 function refreshAvoidLayers(): void {
@@ -849,206 +828,39 @@ function refreshAvoidLayers(): void {
   });
 }
 
-function formatDetailRows(info: {
-  schoolName: string | null;
-  schoolType: 0 | 1 | null;
-  schoolGpa: number | null;
-  schoolIsSteiner?: boolean;
-  schoolTravelMin: number | null;
-  hospitalName: string | null;
-  hospitalMin: number | null;
-  playgroundWalkMin: number | null;
-  parkWalkMin: number | null;
-  nearestAvoidKm: number;
-  nearestAvoidName: string;
-}): { school: string; er: string; green: string; watch: string } {
-  const prios = activePriorities();
-  const schModeLbl = spotQuery.schoolMode === "walk" ? "walk" : "bike";
-  const schKindTag = info.schoolIsSteiner
-    ? "Rudolf Steiner"
-    : info.schoolType === 0
-      ? "Public"
-      : info.schoolType === 1
-        ? "Private"
-        : "";
-  const school = !prios.schools
-    ? ""
-    : info.schoolName
-      ? info.schoolIsSteiner
-        ? `<strong>School:</strong> ${escapeHtml(info.schoolName)} (Rudolf Steiner) · ${Math.round(info.schoolTravelMin ?? 0)} min ${schModeLbl}`
-        : `<strong>School:</strong> ${escapeHtml(info.schoolName)}${schKindTag ? ` (${schKindTag})` : ""} · GPA ${info.schoolGpa?.toFixed(1)}, ${Math.round(info.schoolTravelMin ?? 0)} min ${schModeLbl}`
-      : spotQuery.steinerOnly
-        ? `<strong>School:</strong> No Rudolf Steiner school within 10 min ${schModeLbl}`
-        : `<strong>School:</strong> No top-ranked school within 10 min ${schModeLbl}`;
-  const er = !prios.hospital
-    ? ""
-    : info.hospitalName
-      ? `<strong>Nearest ER:</strong> ${escapeHtml(info.hospitalName)} (${Math.round(info.hospitalMin ?? 0)} min drive)`
-      : `<strong>Nearest ER:</strong> 30+ min drive`;
-  const greenParts: string[] = [];
-  if (prios.schools && info.playgroundWalkMin !== null) greenParts.push(`Playground ${info.playgroundWalkMin} min walk`);
-  if (prios.parks && info.parkWalkMin !== null) greenParts.push(`Park/green ${info.parkWalkMin} min walk`);
-  const greenLabel = prios.schools ? "Parks &amp; Play" : "Parks &amp; Green";
-  const green = greenParts.length > 0 ? `<strong>${greenLabel}:</strong> ${greenParts.join(" · ")}` : "";
-  const watch = !prios.safetyBuffer
-    ? ""
-    : info.nearestAvoidKm < spotQuery.minAvoidKm
-      ? `<strong class="warn-txt">Watch-list buffer:</strong> Inside buffer (${info.nearestAvoidKm.toFixed(1)} km from ${escapeHtml(info.nearestAvoidName)})`
-      : `<strong>Watch-list distance:</strong> ${info.nearestAvoidKm.toFixed(1)} km clear`;
-  return { school, er, green, watch };
+// ---------------------------------------------------------------------------
+// Shared actions
+// ---------------------------------------------------------------------------
+
+/** The one way to move the work / area pin: updates name, input, map, results and storage. */
+function setWorkLocation(
+  name: string,
+  lat: number,
+  lon: number,
+  opts: { ease?: boolean; moveMarker?: boolean } = {},
+): void {
+  workPlaceName = name;
+  workSearchInput.value = formatHubDisplayName(name, isSeniorProfile(activeProfile));
+  if (opts.ease) mapView.easeTo(lon, lat, isMobileViewport() ? 9.1 : 9.7, 500);
+  requestSpotSpread(lat, lon, opts.moveMarker ?? true);
+  persistAppState();
 }
 
-function showHousePopup(item: ScoredHouse): void {
-  const h = item.house;
-  const prios = activePriorities();
-  const senior = isSeniorProfile(activeProfile);
-  const rows = formatDetailRows({
-    schoolName: item.bestSchoolName,
-    schoolType: item.bestSchoolType,
-    schoolGpa: item.bestSchoolGpa,
-    schoolIsSteiner: item.bestSchoolIsSteiner,
-    schoolTravelMin: item.schoolTravelMin,
-    hospitalName: item.hospitalName,
-    hospitalMin: item.hospitalMin,
-    playgroundWalkMin: item.playgroundWalkMin,
-    parkWalkMin: item.parkWalkMin,
-    nearestAvoidKm: item.nearestAvoidKm,
-    nearestAvoidName: item.nearestAvoidName,
-  });
-  const incRow =
-    prios.safetyBuffer && item.muniMedDisp
-      ? `<strong>Area Income:</strong> ${Math.round(item.muniMedDisp / 1000)}k DKK/yr typical${item.muniAvgWage ? ` (avg salary ${Math.round(item.muniAvgWage / 1000)}k)` : ""}`
-      : "";
-  const boligUrl = `https://www.boligsiden.dk/adresse/${encodeURIComponent(h.id)}`;
-  const fitCls = item.score >= 75 ? "pos" : item.score >= 58 ? "gold" : "";
-  const isSaved = savedHouseIds.has(h.id);
-  const rel = item.commuteMode !== "car" ? reliabilityInfo(item.commuteRelTier) : null;
-  const transitPrefix = senior ? "Area travel:" : "Commute:";
-  const transitRow = rel
-    ? `<strong>${transitPrefix}</strong> Weekday AM + PM avg (${commuteModeWord(item.commuteMode)}) <span class="rel-tag ${rel.cls}">${rel.detail}</span>`
-    : "";
-  const isEffectiveFamily = activeProfile === "family" && prios.schools;
-  const fitLbl = isEffectiveFamily ? "Family Fit" : "Match";
-  const commLbl = senior ? "To Area" : "To Work";
-  const pmK = Math.round((h.pm || h.p / Math.max(1, h.m2)) / 1000);
-  const stat3Lbl = prios.hospital ? "To ER" : "Price / m²";
-  const stat3Val = prios.hospital
-    ? item.hospitalMin !== null
-      ? `${Math.round(item.hospitalMin)} min`
-      : "30+m"
-    : `${pmK}k`;
-
-  const container = document.createElement("div");
-  container.innerHTML = `
-    <div class="sp-title">${fmtDkk(h.p)} DKK · ${homeTypeLabel(h.t)}</div>
-    <div class="sp-sub">${escapeHtml(h.a)}${h.k ? ` (${escapeHtml(h.k)})` : ""}<br>${h.m2} m² · ${h.r} ${h.r === 1 ? "room" : "rooms"}${h.lot ? ` · ${h.lot} m² garden/lot` : ""}${h.y ? ` · Built ${h.y}` : ""}${h.e ? ` · Energy ${escapeHtml(h.e)}` : ""}</div>
-    <div class="sp-grid">
-      <div class="sp-stat"><span class="sp-stat-lbl">${fitLbl}</span><span class="sp-stat-val ${fitCls}">${item.fitLabel}</span></div>
-      <div class="sp-stat"><span class="sp-stat-lbl">${commLbl}</span><span class="sp-stat-val">${Math.round(item.commuteMin)} min</span></div>
-      <div class="sp-stat"><span class="sp-stat-lbl">${stat3Lbl}</span><span class="sp-stat-val">${stat3Val}</span></div>
-    </div>
-    <div class="sp-rows">
-      ${transitRow ? `<span>${transitRow}</span>` : ""}
-      ${rows.school ? `<span>${rows.school}</span>` : ""}
-      ${rows.er ? `<span>${rows.er}</span>` : ""}
-      ${rows.green ? `<span>${rows.green}</span>` : ""}
-      ${rows.watch ? `<span>${rows.watch}</span>` : ""}
-      ${incRow ? `<span>${incRow}</span>` : ""}
-    </div>
-    <div class="sp-actions">
-      <a class="sp-link" href="${boligUrl}" target="_blank" rel="noopener noreferrer">View on Boligsiden ↗</a>
-      <button type="button" class="sp-action-btn ${isSaved ? "saved" : ""}" id="popup-save-btn" data-house-id="${escapeHtml(h.id)}" aria-pressed="${isSaved}" aria-label="${isSaved ? "Remove saved home" : "Save home"}">${isSaved ? "♥ Saved" : "♡ Save"}</button>
-    </div>
-  `;
-
-  const saveBtn = container.querySelector<HTMLButtonElement>("#popup-save-btn");
-  saveBtn?.addEventListener("click", () => {
-    if (savedHouseIds.has(h.id)) {
-      savedHouseIds.delete(h.id);
-    } else {
-      savedHouseIds.add(h.id);
-      if (!lastSpotHouses.some((x) => x.house.id === h.id)) {
-        lastSpotHouses = [...lastSpotHouses, item];
-      }
+/** The one way to save / unsave a home: storage, open popup button and list all follow. */
+function toggleSavedHouse(item: ScoredHouse): void {
+  const id = item.house.id;
+  if (savedHouseIds.has(id)) {
+    savedHouseIds.delete(id);
+  } else {
+    savedHouseIds.add(id);
+    if (!lastSpotHouses.some((x) => x.house.id === id)) {
+      lastSpotHouses = [...lastSpotHouses, item];
     }
-    persistSaved();
-    const nowSaved = savedHouseIds.has(h.id);
-    saveBtn.textContent = nowSaved ? "♥ Saved" : "♡ Save";
-    saveBtn.classList.toggle("saved", nowSaved);
-    saveBtn.setAttribute("aria-pressed", String(nowSaved));
-    saveBtn.setAttribute("aria-label", nowSaved ? "Remove saved home" : "Save home");
-    renderSpotHouses(lastSpotHouses, lastSpotTotal, lastSpotDream);
-  });
-
-  mapView.showPopup(h.lon, h.lat, container, 12);
-}
-
-function showNeighborhoodSnapshot(snap: NeighborhoodSnapshot): void {
-  const prios = activePriorities();
-  const senior = isSeniorProfile(activeProfile);
-  const place = snap.muniName ? `${snap.muniName} area` : nearestDanishPlace(snap.lat, snap.lon);
-  const rows = formatDetailRows(snap);
-  const fitCls = snap.score >= 75 ? "pos" : snap.score >= 58 ? "gold" : "neg";
-  const cWord = commuteModeWord(snap.commuteMode);
-  const commStr =
-    snap.commuteMin !== null
-      ? `${Math.round(snap.commuteMin)} min ${cWord}`
-      : `Over ${spotQuery.maxCommuteMin} min`;
-  const rel =
-    snap.commuteMode !== "car" && snap.commuteMin !== null
-      ? reliabilityInfo(snap.commuteRelTier)
-      : null;
-  const transitRow = rel
-    ? `<strong>Transit:</strong> Weekday AM + PM avg <span class="rel-tag ${rel.cls}">${rel.detail}</span>`
-    : "";
-  const priceStr = snap.localMedianPrice
-    ? `${fmtDkk(snap.localMedianPrice)} DKK typical (${snap.nearbyHomesCount} active listings nearby)`
-    : "Few matching listings right here";
-  const isEffectiveFamily = activeProfile === "family" && prios.schools;
-  const fitLbl = isEffectiveFamily ? "Family Fit" : "Match";
-  const commLbl = senior ? "To Area" : "To Work";
-  const stat3Lbl = prios.hospital ? "To ER" : "Typical";
-  const stat3Val = prios.hospital
-    ? snap.hospitalMin !== null
-      ? `${Math.round(snap.hospitalMin)} min`
-      : "30+m"
-    : snap.localMedianPrice
-      ? `${fmtDkk(snap.localMedianPrice)}`
-      : "—";
-  const movePinText = senior ? "Move Area Pin Here" : "Move Work Pin Here";
-
-  const container = document.createElement("div");
-  container.innerHTML = `
-    <div class="sp-title">${escapeHtml(place)}</div>
-    <div class="sp-sub">Neighborhood Snapshot</div>
-    <div class="sp-grid">
-      <div class="sp-stat"><span class="sp-stat-lbl">${fitLbl}</span><span class="sp-stat-val ${fitCls}">${snap.fitLabel}</span></div>
-      <div class="sp-stat"><span class="sp-stat-lbl">${commLbl}</span><span class="sp-stat-val">${commStr}</span></div>
-      <div class="sp-stat"><span class="sp-stat-lbl">${stat3Lbl}</span><span class="sp-stat-val">${stat3Val}</span></div>
-    </div>
-    <div class="sp-rows">
-      ${transitRow ? `<span>${transitRow}</span>` : ""}
-      ${rows.school ? `<span>${rows.school}</span>` : ""}
-      ${rows.er ? `<span>${rows.er}</span>` : ""}
-      ${rows.green ? `<span>${rows.green}</span>` : ""}
-      <span><strong>Homes nearby:</strong> ${priceStr}</span>
-      ${rows.watch ? `<span>${rows.watch}</span>` : ""}
-      ${prios.safetyBuffer && snap.muniMedDisp ? `<span><strong>Area income:</strong> ${Math.round(snap.muniMedDisp / 1000)}k DKK/yr typical</span>` : ""}
-    </div>
-    <div class="sp-actions">
-      <button type="button" class="sp-action-btn purple" id="popup-set-work-btn">${movePinText}</button>
-    </div>
-  `;
-
-  container.querySelector("#popup-set-work-btn")?.addEventListener("click", () => {
-    workPlaceName = place;
-    workSearchInput.value = formatHubDisplayName(place, senior);
-    mapView.closePopup();
-    requestSpotSpread(snap.lat, snap.lon, true);
-    persistAppState();
-  });
-
-  mapView.showPopup(snap.lon, snap.lat, container, 8);
+  }
+  persistSaved();
+  const popupBtn = document.getElementById(POPUP_SAVE_BTN_ID) as HTMLButtonElement | null;
+  if (popupBtn && popupBtn.dataset.houseId === id) syncSaveButton(popupBtn, savedHouseIds.has(id));
+  renderSpotHouses(lastSpotHouses, lastSpotTotal, lastSpotDream);
 }
 
 function requestSpotSpread(lat: number, lon: number, moveMarker = true): void {
@@ -1060,6 +872,35 @@ function requestSpotSpread(lat: number, lon: number, moveMarker = true): void {
   spotGate.send(lat, lon, true);
 }
 
+// ---------------------------------------------------------------------------
+// Popups
+// ---------------------------------------------------------------------------
+
+function showHousePopup(item: ScoredHouse): void {
+  cancelPendingInspect();
+  const el = buildHousePopup(item, popupContext(), savedHouseIds.has(item.house.id));
+  el.querySelector(`#${POPUP_SAVE_BTN_ID}`)?.addEventListener("click", () => toggleSavedHouse(item));
+  mapView.showPopup(item.house.lon, item.house.lat, el, 12);
+}
+
+function showNeighborhoodSnapshot(snap: NeighborhoodSnapshot): void {
+  const place = snap.muniName ? `${snap.muniName} area` : nearestDanishPlace(snap.lat, snap.lon);
+  const el = buildNeighborhoodPopup(snap, place, popupContext());
+  el.querySelector('[data-action="move-pin"]')?.addEventListener("click", () => {
+    mapView.closePopup();
+    setWorkLocation(place, snap.lat, snap.lon, { moveMarker: true });
+  });
+  mapView.showPopup(snap.lon, snap.lat, el, 8);
+}
+
+function showSchoolPopup(school: SchoolRecord, travelMin?: number): void {
+  mapView.showPopup(school.lon, school.lat, buildSchoolPopupHtml(school, schoolTravelMode, travelMin), 12);
+}
+
+// ---------------------------------------------------------------------------
+// Homes list
+// ---------------------------------------------------------------------------
+
 function syncSavedButton(): void {
   const n = savedHouseIds.size;
   let savedFilterCleared = false;
@@ -1068,12 +909,19 @@ function syncSavedButton(): void {
     savedFilterCleared = true;
   }
   spotSavedBtn.hidden = n === 0;
-  spotSavedBtn.textContent = `Saved (${n})`;
+  spotSavedBtn.textContent = `Saved ${n}`;
+  spotSavedBtn.setAttribute("aria-label", `Show only saved homes (${n})`);
   spotSavedBtn.classList.toggle("active", showSavedOnly);
   spotSavedBtn.setAttribute("aria-pressed", String(showSavedOnly));
   if (savedFilterCleared && setupCompleted) {
     persistAppState();
   }
+}
+
+function openHomeFromList(item: ScoredHouse): void {
+  mapView.easeTo(item.house.lon, item.house.lat, 12.8, 450, true, true);
+  showHousePopup(item);
+  if (isMobileViewport()) mobileSheet.setExpanded(false);
 }
 
 function renderSpotHouses(
@@ -1090,190 +938,56 @@ function renderSpotHouses(
 
   const prios = activePriorities();
   const senior = isSeniorProfile(activeProfile);
-  const isEffectiveFamily = activeProfile === "family" && prios.schools;
   const pool = showSavedOnly ? houses.filter((x) => savedHouseIds.has(x.house.id)) : houses;
-  const displayed = pool.slice(0, spotVisibleLimit);
   const budgetLbl = `${fmtDkk(spotQuery.maxBudgetDkk)} DKK`;
-  const greatPhrase = isEffectiveFamily ? "great family" : "great match";
 
-  spotHousesTitleEl.textContent = showSavedOnly
-    ? `${pool.length.toLocaleString()} saved ${pool.length === 1 ? "home" : "homes"}`
-    : relaxedNote
-      ? `${matchingTotal.toLocaleString()} next-best homes`
-      : dreamCount > 0
-        ? isEffectiveFamily
-          ? `${dreamCount.toLocaleString()} great family homes`
-          : `${dreamCount.toLocaleString()} great matches`
-        : `${matchingTotal.toLocaleString()} homes under ${fmtDkk(spotQuery.maxBudgetDkk)}`;
-
+  const copy = describeResults({
+    showSavedOnly,
+    poolCount: pool.length,
+    matchingTotal,
+    dreamCount,
+    relaxed: Boolean(relaxedNote),
+    maxBudgetDkk: spotQuery.maxBudgetDkk,
+    prios,
+    steinerOnly: Boolean(spotQuery.steinerOnly),
+  });
+  // On phones the sheet handle already shows the title; the list keeps only the note.
+  const titleMain = document.createElement("span");
+  titleMain.className = "homes-title-main";
+  titleMain.textContent = copy.title;
+  spotHousesTitleEl.replaceChildren(titleMain);
+  if (copy.titleNote) {
+    const note = document.createElement("span");
+    note.className = "homes-note";
+    note.textContent = copy.titleNote;
+    spotHousesTitleEl.appendChild(note);
+  }
   if (appMode === "spot") {
-    if (showSavedOnly) {
-      mobileLatencyEl.textContent = `${pool.length.toLocaleString()} saved`;
-      sheetSummaryEl.textContent = `${budgetLbl} · ${pool.length.toLocaleString()} saved ${pool.length === 1 ? "home" : "homes"}`;
-    } else {
-      const mobileCount = relaxedNote ? matchingTotal : dreamCount > 0 ? dreamCount : matchingTotal;
-      mobileLatencyEl.textContent = `${mobileCount.toLocaleString()} ${mobileCount === 1 ? "home" : "homes"}`;
-      sheetSummaryEl.textContent = relaxedNote
-        ? `${budgetLbl} · ${matchingTotal.toLocaleString()} next-best ${matchingTotal === 1 ? "home" : "homes"}`
-        : `${budgetLbl} · ${
-            dreamCount > 0
-              ? isEffectiveFamily
-                ? `${dreamCount.toLocaleString()} ${greatPhrase} ${dreamCount === 1 ? "home" : "homes"}`
-                : `${dreamCount.toLocaleString()} great ${dreamCount === 1 ? "match" : "matches"}`
-              : `${matchingTotal.toLocaleString()} matching ${matchingTotal === 1 ? "home" : "homes"}`
-          }`;
-    }
+    mobileLatencyEl.textContent = copy.barCount;
+    sheetSummaryEl.textContent = copy.sheetSummary;
   }
 
-  spotHousesListEl.innerHTML = "";
-  if (relaxedNote && !showSavedOnly) {
-    const banner = document.createElement("div");
-    banner.className = "relaxed-banner";
-    banner.textContent = relaxedNote;
-    spotHousesListEl.appendChild(banner);
-  }
-  if (displayed.length === 0) {
-    const empty = document.createElement("div");
-    empty.className = "school-empty";
-    empty.textContent = showSavedOnly
-      ? "No saved homes match your current area & budget. Tap the heart on any listing to save it."
-      : `No matching homes under ${budgetLbl} within ${spotQuery.maxCommuteMin} min${senior ? " of your area" : " of work"}. Try raising your budget, travel time, or opening Filters & Map.`;
-    spotHousesListEl.appendChild(empty);
-    return;
-  }
-
-  const schModeLbl = spotQuery.schoolMode === "walk" ? "walk" : "bike";
-  for (const item of displayed) {
-    const h = item.house;
-    const isSaved = savedHouseIds.has(h.id);
-    const fitCls = item.score >= 75 ? "great" : item.score >= 58 ? "good" : "mixed";
-
-    const card = document.createElement("div");
-    card.className = item.score >= 75 ? "home-card great" : "home-card";
-    card.tabIndex = 0;
-    card.setAttribute("role", "button");
-
-    const chips: string[] = [];
-    if (item.commuteMode === "car") {
-      chips.push(
-        `<span class="info-chip good">${Math.round(item.commuteMin)}m ${senior ? "to area" : "to work"}</span>`,
-      );
-    } else {
-      chips.push(
-        `<span class="info-chip good">${Math.round(item.commuteMin)}m ${commuteModeWord(item.commuteMode)}</span>`,
-      );
-      const rel = reliabilityInfo(item.commuteRelTier);
-      if (rel) chips.push(`<span class="info-chip ${rel.cls}">${rel.short}</span>`);
-    }
-    if (prios.schools && item.bestSchoolName) {
-      const schTag = item.bestSchoolIsSteiner
-        ? `${escapeHtml(item.bestSchoolName)} (Steiner)`
-        : `${escapeHtml(item.bestSchoolName)} (${item.bestSchoolGpa?.toFixed(1)})`;
-      chips.push(
-        `<span class="info-chip good">${Math.round(item.schoolTravelMin ?? 0)}m ${schModeLbl} · ${schTag}</span>`,
-      );
-    }
-    if (prios.hospital && item.hospitalMin !== null && item.hospitalMin <= 20) {
-      chips.push(`<span class="info-chip">${Math.round(item.hospitalMin)}m to ER</span>`);
-    }
-    if (prios.schools && item.playgroundWalkMin !== null && item.playgroundWalkMin <= 8) {
-      chips.push(`<span class="info-chip">${item.playgroundWalkMin}m playground</span>`);
-    } else if (prios.parks && item.parkWalkMin !== null && item.parkWalkMin <= 10) {
-      chips.push(`<span class="info-chip">${item.parkWalkMin}m park</span>`);
-    }
-    if (!prios.schools) {
-      const pmK = Math.round((h.pm || h.p / Math.max(1, h.m2)) / 1000);
-      chips.push(`<span class="info-chip">${pmK}k/m²</span>`);
-    }
-
-    card.innerHTML = `
-      <div class="home-card-top">
-        <div class="home-price-row">
-          <span class="home-price">${fmtDkk(h.p)} DKK</span>
-          <span class="home-type-tag">${homeTypeLabel(h.t)}</span>
-        </div>
-        <div class="home-card-actions">
-          <span class="fit-pill ${fitCls}">${item.fitLabel}</span>
-          <button type="button" class="heart-btn ${isSaved ? "saved" : ""}" aria-pressed="${isSaved}" aria-label="${isSaved ? "Remove saved home" : "Save home"}">${isSaved ? "♥" : "♡"}</button>
-        </div>
-      </div>
-      <div class="home-addr">${escapeHtml(h.a)}</div>
-      <div class="home-specs">${h.m2} m² · ${h.r} ${h.r === 1 ? "room" : "rooms"}${h.k ? ` · ${escapeHtml(h.k)}` : ""}</div>
-      <div class="home-chips">${chips.join("")}</div>
-    `;
-
-    card.querySelector(".heart-btn")?.addEventListener("click", (ev) => {
-      ev.stopPropagation();
-      if (savedHouseIds.has(h.id)) savedHouseIds.delete(h.id);
-      else savedHouseIds.add(h.id);
-      persistSaved();
-      const nowSaved = savedHouseIds.has(h.id);
-      const popupSaveBtn = document.getElementById("popup-save-btn") as HTMLButtonElement | null;
-      if (popupSaveBtn && popupSaveBtn.dataset.houseId === h.id) {
-        popupSaveBtn.textContent = nowSaved ? "♥ Saved" : "♡ Save";
-        popupSaveBtn.classList.toggle("saved", nowSaved);
-        popupSaveBtn.setAttribute("aria-pressed", String(nowSaved));
-        popupSaveBtn.setAttribute("aria-label", nowSaved ? "Remove saved home" : "Save home");
-      }
+  renderHomeList(spotHousesListEl, {
+    ctx: { prios, senior, schoolMode: spotQuery.schoolMode, savedIds: savedHouseIds },
+    items: pool.slice(0, spotVisibleLimit),
+    poolCount: pool.length,
+    totalLabel: showSavedOnly ? String(pool.length) : fmtCount(matchingTotal),
+    relaxedNote: showSavedOnly ? null : relaxedNote,
+    emptyText: showSavedOnly
+      ? "None of your saved homes match this area and budget. Tap the heart on a listing to save it."
+      : `No homes under ${budgetLbl} within ${spotQuery.maxCommuteMin} min of ${senior ? "your area" : "work"}. Try a higher budget, a longer trip, or fewer filters.`,
+    onOpen: openHomeFromList,
+    onToggleSave: toggleSavedHouse,
+    onShowMore() {
+      spotVisibleLimit += PAGE_SIZE;
       renderSpotHouses(lastSpotHouses, lastSpotTotal, lastSpotDream);
-    });
-
-    const openHome = () => {
-      mapView.easeTo(h.lon, h.lat, 12.8, 450, true);
-      showHousePopup(item);
-      if (isMobileViewport()) setMobileSheetExpanded(false);
-    };
-    card.addEventListener("click", openHome);
-    card.addEventListener("keydown", (ev) => {
-      if ((ev.target as HTMLElement).closest("button")) return;
-      if (ev.key === "Enter" || ev.key === " ") {
-        ev.preventDefault();
-        openHome();
-      }
-    });
-
-    spotHousesListEl.appendChild(card);
-  }
-
-  if (displayed.length < pool.length) {
-    const moreBtn = document.createElement("button");
-    moreBtn.type = "button";
-    moreBtn.className = "load-more-btn";
-    moreBtn.textContent = `Showing top ${displayed.length} of ${showSavedOnly ? pool.length : matchingTotal.toLocaleString()} · Show more`;
-    moreBtn.addEventListener("click", () => {
-      spotVisibleLimit += 35;
-      renderSpotHouses(lastSpotHouses, lastSpotTotal, lastSpotDream);
-    });
-    spotHousesListEl.appendChild(moreBtn);
-  }
+    },
+  });
 }
 
-function showSchoolPopup(school: SchoolRecord, travelMin?: number): void {
-  const kind = school.t === 0 ? "Public school (Folkeskole)" : "Private / Friskole";
-  const ueStr = `${school.ue >= 0 ? "+" : ""}${school.ue.toFixed(1)}`;
-  const ueCls = school.ue > 0 ? "pos" : school.ue < 0 ? "neg" : "";
-  const modeLabel = schoolTravelMode === "walk" ? "walk" : "bike";
-  const travelLine =
-    travelMin !== undefined
-      ? `<span><strong>From Home pin:</strong> ${travelMin.toFixed(1)} min ${modeLabel}</span>`
-      : "";
-  mapView.showPopup(
-    school.lon,
-    school.lat,
-    `<div class="sp-title">${escapeHtml(school.n)}</div>
-     <div class="sp-sub">${kind} · ${escapeHtml(school.k)}${school.a ? `<br>${escapeHtml(school.a)}` : ""}</div>
-     <div class="sp-grid">
-       <div class="sp-stat"><span class="sp-stat-lbl">Exam GPA</span><span class="sp-stat-val gold">${school.g.toFixed(1)}</span></div>
-       <div class="sp-stat"><span class="sp-stat-lbl">Expected</span><span class="sp-stat-val">${school.e.toFixed(1)}</span></div>
-       <div class="sp-stat"><span class="sp-stat-lbl">Value-add</span><span class="sp-stat-val ${ueCls}">${ueStr}</span></div>
-     </div>
-     <div class="sp-rows">
-       <span>National rank #${school.rg} by exam GPA</span>
-       ${travelLine}
-     </div>`,
-    12,
-  );
-}
+// ---------------------------------------------------------------------------
+// Schools explorer
+// ---------------------------------------------------------------------------
 
 function requestSchoolZones(): void {
   if (!workerReady || !schoolsReady) return;
@@ -1298,69 +1012,41 @@ function requestSchoolHome(lat: number, lon: number, moveMarker = true): void {
 
 function renderReachableSchools(reachable: ReachableSchool[], qualifyingCount: number): void {
   const modeWord = schoolTravelMode === "walk" ? "walk" : "bike";
-  schoolHomeTitleEl.textContent = `Reachable in ≤ ${schoolMaxMin} min ${modeWord}`;
-  schoolHomeBadgeEl.textContent = `${reachable.length} found (${qualifyingCount} top)`;
+  schoolHomeTitleEl.textContent = `Reachable in ${schoolMaxMin} min by ${modeWord}`;
+  schoolHomeBadgeEl.textContent = `${reachable.length} found · ${qualifyingCount} top`;
   if (appMode === "schools") {
     mobileLatencyEl.textContent = `${qualifyingCount} top`;
-    sheetSummaryEl.textContent = `Schools · ${qualifyingCount} top within ${schoolMaxMin}m ${modeWord}`;
+    sheetSummaryEl.textContent = `${qualifyingCount} top ${qualifyingCount === 1 ? "school" : "schools"} within ${schoolMaxMin} min by ${modeWord}`;
   }
 
-  schoolListEl.innerHTML = "";
-  if (reachable.length === 0) {
-    const empty = document.createElement("div");
-    empty.className = "school-empty";
-    empty.textContent = `No matching schools within ${schoolMaxMin} min ${modeWord} of the cyan Home pin.`;
-    schoolListEl.appendChild(empty);
-    return;
-  }
-
-  for (const item of reachable.slice(0, 25)) {
-    const s = item.school;
-    const rankNum = schoolFilter.rankBy === "gpa" ? s.rg : s.ru;
-    const ueStr = `${s.ue >= 0 ? "+" : ""}${s.ue.toFixed(1)}`;
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = item.qualifying ? "school-item qualifying" : "school-item";
-    btn.innerHTML = `
-      <span class="school-rank-pill">#${rankNum}</span>
-      <span class="school-info">
-        <span class="school-name-line">
-          <span class="school-name">${escapeHtml(s.n)}</span>
-          <span class="school-kind ${s.t === 0 ? "pub" : "priv"}">${s.t === 0 ? "Public" : "Private"}</span>
-        </span>
-        <span class="school-meta">Value-add ${ueStr} · ${escapeHtml(s.k)}</span>
-      </span>
-      <span class="school-scores">
-        <span class="school-gpa">${s.g.toFixed(1)}</span>
-        <span class="school-time">${item.travelMin.toFixed(0)}m ${modeWord}</span>
-      </span>
-    `;
-    btn.addEventListener("click", () => {
-      mapView.easeTo(s.lon, s.lat, 13.0, 400, true);
-      showSchoolPopup(s, item.travelMin);
-      if (isMobileViewport()) setMobileSheetExpanded(false);
-    });
-    schoolListEl.appendChild(btn);
-  }
+  renderSchoolList(schoolListEl, reachable, {
+    modeWord,
+    maxMin: schoolMaxMin,
+    rankBy: schoolFilter.rankBy,
+    onOpen(school, travelMin) {
+      mapView.easeTo(school.lon, school.lat, 13.0, 400, true, true);
+      showSchoolPopup(school, travelMin);
+      if (isMobileViewport()) mobileSheet.setExpanded(false);
+    },
+  });
 }
+
+// ---------------------------------------------------------------------------
+// Setup modal
+// ---------------------------------------------------------------------------
 
 const setupModal = new SetupModalController({
   onComplete(prefs) {
     showSavedOnly = false;
     mapView.closePopup();
     applyPreferences(prefs);
-    stripSetupQueryParam();
+    stripSetupQueryParams();
     syncUiFromState();
     mapView.setMarkerPosition("spot", spotQuery.workLat, spotQuery.workLon, appMode === "spot");
     if (appMode !== "spot") {
       setAppMode("spot");
     } else {
-      mapView.easeTo(
-        spotQuery.workLon,
-        spotQuery.workLat,
-        isMobileViewport() ? 9.1 : 9.7,
-        500,
-      );
+      mapView.easeTo(spotQuery.workLon, spotQuery.workLat, isMobileViewport() ? 9.1 : 9.7, 500);
       if (workerReady && livabilityReady) {
         requestSpotSpread(spotQuery.workLat, spotQuery.workLon, true);
       }
@@ -1372,12 +1058,16 @@ const setupModal = new SetupModalController({
       persistAppState({ markSetupDone: true, skipped: true });
       syncUiFromState();
     }
-    stripSetupQueryParam();
+    stripSetupQueryParams();
     if (workerReady && livabilityReady && !initialSpotDispatched && appMode === "spot") {
       requestSpotSpread(spotQuery.workLat, spotQuery.workLon, true);
     }
   },
 });
+
+// ---------------------------------------------------------------------------
+// Worker responses
+// ---------------------------------------------------------------------------
 
 worker.onmessage = (event: MessageEvent<WorkerResponse>) => {
   const msg = event.data;
@@ -1396,6 +1086,7 @@ worker.onmessage = (event: MessageEvent<WorkerResponse>) => {
     livabilityReady = msg.livabilityReady;
     spinner.hidden = true;
     loadingToastEl.hidden = true;
+    mobileLatencyEl.textContent = "";
     setupModal.setLoadProgress(100, true);
 
     cachedAvoidDataset = msg.avoidAreas;
@@ -1434,7 +1125,7 @@ worker.onmessage = (event: MessageEvent<WorkerResponse>) => {
     mapView.setGeoJson("schools-points", res.schoolsGeojson);
     syncMapModeVisibility();
     const modeWord = msg.travelMode === "walk" ? "walk" : "bike";
-    schoolZoneSummaryEl.textContent = `${res.qualifyingCount.toLocaleString()} highlighted schools · ≤ ${Math.round(msg.maxTimeSec / 60)} min ${modeWord} zones`;
+    schoolZoneSummaryEl.textContent = `${res.qualifyingCount.toLocaleString()} highlighted schools · ${Math.round(msg.maxTimeSec / 60)} min ${modeWord} zones`;
     return;
   }
 
@@ -1472,33 +1163,32 @@ worker.onmessage = (event: MessageEvent<WorkerResponse>) => {
         geometry: { type: "Point", coordinates: [item.house.lon, item.house.lat] },
       })),
     });
-    spotVisibleLimit = 35;
+    spotVisibleLimit = PAGE_SIZE;
     renderSpotHouses(res.topHouses, res.matchingHouseCount, res.dreamHouseCount, res.relaxedNote);
     spotGate.finish(appMode === "spot");
     return;
   }
 
   if (msg.type === "livability-inspect") {
+    if (msg.requestId !== latestInspectReqId) return;
     if (appMode === "spot" && msg.snapshot) {
       showNeighborhoodSnapshot(msg.snapshot);
     }
   }
 };
 
+// ---------------------------------------------------------------------------
+// Mode switching & View menu
+// ---------------------------------------------------------------------------
+
 function setAppMode(mode: HomeFinderMode): void {
-  toolsDropdownEl.hidden = true;
-  toolsMenuBtn.setAttribute("aria-expanded", "false");
+  closeToolsMenu();
   if (appMode === mode) return;
   appMode = mode;
 
-  hudSubtitleEl.textContent = MODE_SUBTITLES[mode];
-  toolsDropdownEl.querySelectorAll<HTMLButtonElement>(".tools-item[data-mode]").forEach((el) => {
-    el.classList.toggle("active", el.dataset.mode === mode);
-  });
-
-  panelSpotEl.hidden = mode !== "spot";
-  panelSchoolsEl.hidden = mode !== "schools";
+  syncModeChrome();
   probePill.hidden = true;
+  cancelPendingInspect();
   mapView.closePopup();
 
   syncMapModeVisibility();
@@ -1508,6 +1198,7 @@ function setAppMode(mode: HomeFinderMode): void {
     mapView.easeTo(spotQuery.workLon, spotQuery.workLat, isMobileViewport() ? 9.0 : 9.7, 500);
     requestSpotSpread(spotQuery.workLat, spotQuery.workLon, true);
   } else {
+    if (mobileSheet.isEditing()) mobileSheet.setEditing(false);
     mapView.easeTo(
       currentSchoolHome.lon,
       currentSchoolHome.lat,
@@ -1531,8 +1222,7 @@ toolsDropdownEl.addEventListener("click", (ev) => {
   const btn = (ev.target as HTMLElement).closest<HTMLButtonElement>(".tools-item");
   if (!btn) return;
   if (btn.id === "tools-open-setup") {
-    toolsDropdownEl.hidden = true;
-    toolsMenuBtn.setAttribute("aria-expanded", "false");
+    closeToolsMenu();
     setupModal.open(currentPreferences(), false, toolsMenuBtn);
     return;
   }
@@ -1546,8 +1236,7 @@ spotOpenSetupBtn.addEventListener("click", () => {
 
 document.addEventListener("click", (ev) => {
   if (!toolsDropdownEl.hidden && !(ev.target as HTMLElement).closest(".tools-menu-wrap")) {
-    toolsDropdownEl.hidden = true;
-    toolsMenuBtn.setAttribute("aria-expanded", "false");
+    closeToolsMenu();
   }
   if (!workSuggestionsEl.hidden && !(ev.target as HTMLElement).closest(".work-search-wrap")) {
     workSuggestionsEl.hidden = true;
@@ -1557,116 +1246,32 @@ document.addEventListener("click", (ev) => {
 document.addEventListener("keydown", (ev) => {
   if (!toolsDropdownEl.hidden && ev.key === "Escape") {
     ev.preventDefault();
-    toolsDropdownEl.hidden = true;
-    toolsMenuBtn.setAttribute("aria-expanded", "false");
+    closeToolsMenu();
     toolsMenuBtn.focus();
   }
 });
 
-function commitHudWorkInput(): void {
-  const senior = isSeniorProfile(activeProfile);
-  const expected = formatHubDisplayName(workPlaceName, senior);
-  const typed = workSearchInput.value.trim();
-  if (!typed || typed === expected || typed === workPlaceName) {
-    workSearchInput.value = expected;
-    return;
-  }
-  const match = resolveWorkHubQuery(typed);
-  if (match) {
-    const [name, lat, lon] = match;
-    workPlaceName = name;
-    workSearchInput.value = formatHubDisplayName(name, senior);
-    mapView.easeTo(lon, lat, isMobileViewport() ? 9.1 : 9.7, 500);
-    requestSpotSpread(lat, lon, true);
-    persistAppState();
-  } else {
-    workSearchInput.value = expected;
-  }
-}
+// ---------------------------------------------------------------------------
+// Work / area search
+// ---------------------------------------------------------------------------
 
-function renderWorkSuggestions(query: string): void {
-  const q = query.trim().toLowerCase();
-  const senior = isSeniorProfile(activeProfile);
-  const matches = q
-    ? DANISH_WORK_HUBS.filter(
-        ([name]) =>
-          name.toLowerCase().includes(q) ||
-          formatHubDisplayName(name, senior).toLowerCase().includes(q),
-      ).slice(0, 8)
-    : DANISH_WORK_HUBS.slice(0, 8);
+initWorkSearch({
+  input: workSearchInput,
+  suggestionsEl: workSuggestionsEl,
+  getPlaceName: () => workPlaceName,
+  isSenior: () => isSeniorProfile(activeProfile),
+  onPick: (name, lat, lon) => setWorkLocation(name, lat, lon, { ease: true, moveMarker: true }),
+});
 
-  workSuggestionsEl.innerHTML = "";
-  if (matches.length === 0) {
-    const note = document.createElement("div");
-    note.className = "work-sug-empty";
-    note.textContent = senior
-      ? "Not in quick list — drag the purple A pin or tap any spot on the map to set your area there."
-      : "Not in quick list — drag the purple W pin or tap any spot on the map to set work there.";
-    workSuggestionsEl.appendChild(note);
-    workSuggestionsEl.hidden = false;
-    return;
-  }
-  for (const [name, lat, lon] of matches) {
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "work-sug-item";
-    btn.textContent = formatHubDisplayName(name, senior);
-    btn.addEventListener("mousedown", (ev) => ev.preventDefault());
-    btn.addEventListener("click", () => {
-      workPlaceName = name;
-      workSearchInput.value = formatHubDisplayName(name, senior);
-      workSuggestionsEl.hidden = true;
-      mapView.easeTo(lon, lat, isMobileViewport() ? 9.1 : 9.7, 500);
-      requestSpotSpread(lat, lon, true);
-      persistAppState();
-    });
-    workSuggestionsEl.appendChild(btn);
-  }
-  workSuggestionsEl.hidden = false;
-}
-
-let hudWorkInputDirty = false;
-workSearchInput.addEventListener("focus", () => {
-  hudWorkInputDirty = false;
-  workSearchInput.select();
-  renderWorkSuggestions("");
-});
-workSearchInput.addEventListener("input", () => {
-  hudWorkInputDirty = true;
-  renderWorkSuggestions(workSearchInput.value);
-});
-workSearchInput.addEventListener("blur", () => {
-  workSuggestionsEl.hidden = true;
-  if (hudWorkInputDirty) {
-    commitHudWorkInput();
-    hudWorkInputDirty = false;
-  }
-});
-workSearchInput.addEventListener("keydown", (ev) => {
-  if (ev.key === "Enter") {
-    ev.preventDefault();
-    const firstSug = workSuggestionsEl.querySelector<HTMLButtonElement>(".work-sug-item");
-    if (hudWorkInputDirty && firstSug && !workSuggestionsEl.hidden) {
-      firstSug.click();
-    } else {
-      if (hudWorkInputDirty) {
-        commitHudWorkInput();
-        hudWorkInputDirty = false;
-      }
-      workSuggestionsEl.hidden = true;
-    }
-  } else if (ev.key === "Escape") {
-    hudWorkInputDirty = false;
-    workSuggestionsEl.hidden = true;
-    workSearchInput.value = formatHubDisplayName(workPlaceName, isSeniorProfile(activeProfile));
-  }
-});
+// ---------------------------------------------------------------------------
+// Home Finder controls
+// ---------------------------------------------------------------------------
 
 spotFiltersToggleBtn.addEventListener("click", () => {
   const open = spotFiltersDrawerEl.hidden;
   spotFiltersDrawerEl.hidden = !open;
   spotFiltersToggleBtn.setAttribute("aria-expanded", String(open));
-  spotFiltersCaretEl.textContent = open ? "Hide ▴" : "Filters & Map ▾";
+  spotFiltersCaretEl.textContent = open ? "Hide" : "More filters";
 });
 
 const refreshSpot = () => {
@@ -1751,6 +1356,7 @@ spotBudgetSlider.addEventListener("change", () => {
 
 spotSortSelect.addEventListener("change", () => {
   spotQuery.sortBy = spotSortSelect.value as HomeSortBy;
+  syncSortLabel();
   if (lastSpotHouses.length > 0 && lastSpotHouses.length === lastSpotTotal) {
     const sorted = [...lastSpotHouses];
     if (spotQuery.sortBy === "price") {
@@ -1760,7 +1366,7 @@ spotSortSelect.addEventListener("change", () => {
     } else {
       sorted.sort((a, b) => b.score - a.score || a.commuteMin - b.commuteMin || a.house.p - b.house.p);
     }
-    spotVisibleLimit = 35;
+    spotVisibleLimit = PAGE_SIZE;
     renderSpotHouses(sorted, lastSpotTotal, lastSpotDream);
     persistAppState();
   } else {
@@ -1804,6 +1410,10 @@ spotToggleAvoid.addEventListener("change", () => {
   persistAppState();
 });
 
+// ---------------------------------------------------------------------------
+// Schools controls
+// ---------------------------------------------------------------------------
+
 const refreshSchools = () => {
   requestSchoolZones();
   requestSchoolHome(currentSchoolHome.lat, currentSchoolHome.lon, false);
@@ -1841,74 +1451,30 @@ SCHOOL_AREAS.forEach((area, idx) => {
     requestSchoolHome(area.lat, area.lon, true);
     syncSchoolCityHighlight();
     persistAppState();
-    if (isMobileViewport()) setMobileSheetExpanded(false);
+    if (isMobileViewport()) mobileSheet.setExpanded(false);
   });
   schoolCityButtonsEl.appendChild(btn);
 });
 
-let resetPreviouslyFocused: HTMLElement | null = null;
+// ---------------------------------------------------------------------------
+// Hidden reset dialog (tap the brand five times)
+// ---------------------------------------------------------------------------
 
-function openResetDialog(): void {
-  if (!resetOverlayEl.hidden) return;
-  resetPreviouslyFocused = document.activeElement as HTMLElement | null;
-  const savedCount = savedHouseIds.size;
-  resetSavedWrapEl.hidden = savedCount === 0;
-  resetIncludeSaved.checked = true;
-  resetSavedLabelEl.textContent = `Also clear saved homes (${savedCount})`;
-  resetOverlayEl.hidden = false;
-  resetCancelBtn.focus();
-}
-
-function closeResetDialog(): void {
-  if (resetOverlayEl.hidden) return;
-  resetOverlayEl.hidden = true;
-  if (resetPreviouslyFocused && resetPreviouslyFocused.isConnected) {
-    resetPreviouslyFocused.focus();
-  }
-  resetPreviouslyFocused = null;
-}
-
-function bindHiddenResetGesture(el: HTMLElement, onTrigger: () => void): void {
-  let tapCount = 0;
-  let lastTapMs = 0;
-  el.addEventListener("click", () => {
-    const now = Date.now();
-    if (now - lastTapMs > 1800) {
-      tapCount = 0;
-    }
-    lastTapMs = now;
-    tapCount += 1;
-    if (tapCount >= 5) {
-      tapCount = 0;
-      lastTapMs = 0;
-      onTrigger();
-    }
-  });
-}
-
-bindHiddenResetGesture(mobileBrandEl, openResetDialog);
-bindHiddenResetGesture(hudBrandTriggerEl, openResetDialog);
-
-resetCancelBtn.addEventListener("click", closeResetDialog);
-resetOverlayEl.addEventListener("click", (ev) => {
-  if (ev.target === resetOverlayEl) {
-    closeResetDialog();
-  }
+initResetDialog({
+  triggers: [mobileBrandEl, hudBrandTriggerEl],
+  getSavedCount: () => savedHouseIds.size,
+  onConfirm(includeSaved) {
+    isResettingStorage = true;
+    cancelPendingPersist();
+    clearAppStorage(includeSaved);
+    stripSetupQueryParams();
+    window.location.reload();
+  },
 });
-document.addEventListener("keydown", (ev) => {
-  if (!resetOverlayEl.hidden && ev.key === "Escape") {
-    ev.preventDefault();
-    closeResetDialog();
-  }
-});
-resetConfirmBtn.addEventListener("click", () => {
-  isResettingStorage = true;
-  cancelPendingPersist();
-  const includeSaved = savedHouseIds.size > 0 ? resetIncludeSaved.checked : true;
-  clearAppStorage(includeSaved);
-  stripSetupQueryParam();
-  window.location.reload();
-});
+
+// ---------------------------------------------------------------------------
+// Boot
+// ---------------------------------------------------------------------------
 
 syncUiFromState();
 if (shouldOpenFirstRunSetup) {
