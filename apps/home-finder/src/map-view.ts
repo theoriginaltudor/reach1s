@@ -3,6 +3,12 @@ import type { SchoolRecord } from "./engine/schools.ts";
 
 export type HomeFinderMode = "spot" | "schools";
 
+export interface MapCamera {
+  lon: number;
+  lat: number;
+  zoom: number;
+}
+
 export interface SpotRasterData {
   width: number;
   height: number;
@@ -60,12 +66,34 @@ export class HomeFinderMapView {
     container: string,
     initialCoords: Record<HomeFinderMode, { lat: number; lon: number }>,
     callbacks: HomeFinderMapCallbacks,
+    initialOptions?: { mode?: HomeFinderMode; camera?: MapCamera | null },
   ) {
     this.callbacks = callbacks;
+    this.currentMode = initialOptions?.mode ?? "spot";
+    const desktop = !isMobileViewport();
+    const camera = initialOptions?.camera;
+    const center: [number, number] = camera
+      ? [camera.lon, camera.lat]
+      : this.currentMode === "schools"
+        ? [initialCoords.schools.lon, initialCoords.schools.lat]
+        : [
+            initialCoords.spot.lon - (desktop ? 0.18 : 0.08),
+            initialCoords.spot.lat + 0.02,
+          ];
+    const zoom = camera
+      ? camera.zoom
+      : this.currentMode === "schools"
+        ? desktop
+          ? 12.2
+          : 11.4
+        : desktop
+          ? 9.7
+          : 9.1;
+
     this.map = new maplibregl.Map({
       container,
-      center: isMobileViewport() ? [12.48, 55.7] : [12.38, 55.7],
-      zoom: isMobileViewport() ? 9.1 : 9.7,
+      center,
+      zoom,
       style: "https://tiles.openfreemap.org/styles/positron",
     });
     this.map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
@@ -74,7 +102,7 @@ export class HomeFinderMapView {
       spot: this.createMarker("work-marker", "spot", initialCoords.spot),
       schools: this.createMarker("home-marker", "schools", initialCoords.schools),
     };
-    this.markers.spot.addTo(this.map);
+    this.markers[this.currentMode].addTo(this.map);
 
     this.map.on("load", () => {
       this.loaded = true;
@@ -511,6 +539,10 @@ export class HomeFinderMapView {
     if (attach && !marker.getElement().isConnected) marker.addTo(this.map);
   }
 
+  setSpotPinMode(mode: "work" | "area"): void {
+    this.markers.spot.getElement().classList.toggle("area-pin", mode === "area");
+  }
+
   showPopup(lon: number, lat: number, content: string | HTMLElement, offset = 12): void {
     this.closePopup();
     const popup = new maplibregl.Popup({ className: "school-popup", offset, closeOnClick: true }).setLngLat([
@@ -539,6 +571,19 @@ export class HomeFinderMapView {
       padding,
       duration,
     });
+  }
+
+  isLoaded(): boolean {
+    return this.loaded;
+  }
+
+  getCamera(): MapCamera {
+    const c = this.map.getCenter();
+    return {
+      lon: Number(c.lng.toFixed(5)),
+      lat: Number(c.lat.toFixed(5)),
+      zoom: Number(this.map.getZoom().toFixed(2)),
+    };
   }
 
   getViewportClipBbox(): readonly [number, number, number, number] | undefined {

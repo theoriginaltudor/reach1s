@@ -1,11 +1,12 @@
-// livability.ts - Family Home & Spot Finder Engine:
-// Combines ALL 6 family pillars into a real-time Green <-> Amber <-> Red spread from the Work Pin:
-//  1) Fast Work Commute (rush-hour car drive from dropped Work Pin)
-//  2) Independent Kids' School Access (<=10 min walk/bike to strong official 2026 Danish schools)
-//  3) Budget Fit (live Boligsiden houses, townhouses & family apartments >=75m2)
-//  4) Nearby Parks & Playgrounds (41,241 OSM playgrounds & 804,673 green/park/forest/beach points)
-//  5) Emergency Medical Access (multi-source drive time to nearest of 97 Danish hospitals)
-//  6) Watch-List Avoidance (Dec 2025 official lists) & 2025 Danmarks Statistik Median Income
+// livability.ts - Multi-Profile Home & Spot Finder Engine:
+// Supports life-stage profiles (Single, With partner, With kids, Older couple, Older living alone, Custom)
+// across a real-time Green <-> Amber <-> Red spread from the chosen Work or Area Pin:
+//  1) Commute / Travel Access (car with historical traffic, GTFS RAPTOR transit, or bike+train)
+//  2) Independent Kids' School Access (<=10 min walk/bike to strong official 2026 Danish schools, optional)
+//  3) Budget Fit (live Boligsiden houses, townhouses & apartments including compact studios)
+//  4) Nearby Parks & Playgrounds (41,241 OSM playgrounds & 804,673 green/park/forest/beach points, optional)
+//  5) Emergency Medical Access (multi-source drive time to nearest of 97 Danish hospitals, optional)
+//  6) Watch-List Avoidance (Dec 2025 official lists) & 2025 Danmarks Statistik Median Income (optional)
 
 import {
   KM_PER_DEG_LAT,
@@ -121,7 +122,7 @@ export interface HouseRecord {
   y: number;
   /** Energy label */
   e: string;
-  /** 0 = House (villa), 1 = Townhouse (rækkehus), 2 = Apartment (ejerlejlighed ≥75m²) */
+  /** 0 = House (villa), 1 = Townhouse (rækkehus), 2 = Apartment (ejerlejlighed) */
   t: 0 | 1 | 2;
   /** Street address + zip/city */
   a: string;
@@ -143,9 +144,25 @@ export interface HousesDataset {
 
 export type FitLabel = "Great fit" | "Good fit" | "Mixed";
 
+export type SearchProfileId =
+  | "single"
+  | "partner"
+  | "family"
+  | "senior_couple"
+  | "senior_solo";
+
+export interface LivabilityPriorities {
+  schools: boolean;
+  parks: boolean;
+  hospital: boolean;
+  safetyBuffer: boolean;
+}
+
 export interface LivabilityQuery {
   workLat: number;
   workLon: number;
+  profile?: SearchProfileId;
+  priorities?: LivabilityPriorities;
   commuteMode?: CommuteMode;
   maxCommuteMin: number;
   maxBudgetDkk: number;
@@ -234,12 +251,147 @@ const INF = 1e9;
 const WALK_M_PER_MIN = 80;
 const TOP_HOUSES_CAP = 260;
 
+const DEFAULT_PRIORITIES: LivabilityPriorities = {
+  schools: true,
+  parks: true,
+  hospital: true,
+  safetyBuffer: true,
+};
+
+type WeightKind = "raster" | "house" | "relaxed" | "inspect";
+
+interface ScoringWeights {
+  commute: number;
+  school: number;
+  afford: number;
+  green: number;
+  hosp: number;
+  avoid: number;
+  income: number;
+}
+
+interface ResolvedScoringConfig {
+  profile: SearchProfileId;
+  priorities: LivabilityPriorities;
+  safetyActive: boolean;
+  isSenior: boolean;
+  isPureFamily: boolean;
+  includePlaygrounds: boolean;
+  minAreaStrict: number;
+  minAreaRelaxed: number;
+  minPriceDkk: number;
+  weightsFor(kind: WeightKind): ScoringWeights;
+}
+
+function normalizeWeights(raw: ScoringWeights): ScoringWeights {
+  const sum =
+    raw.commute + raw.school + raw.afford + raw.green + raw.hosp + raw.avoid + raw.income;
+  if (sum <= 0) {
+    return { commute: 0.65, school: 0, afford: 0.35, green: 0, hosp: 0, avoid: 0, income: 0 };
+  }
+  return {
+    commute: raw.commute / sum,
+    school: raw.school / sum,
+    afford: raw.afford / sum,
+    green: raw.green / sum,
+    hosp: raw.hosp / sum,
+    avoid: raw.avoid / sum,
+    income: raw.income / sum,
+  };
+}
+
+function resolveScoringConfig(query: LivabilityQuery): ResolvedScoringConfig {
+  const profile: SearchProfileId = query.profile ?? "family";
+  const priorities: LivabilityPriorities = query.priorities ?? DEFAULT_PRIORITIES;
+  const safetyActive = priorities.safetyBuffer && query.minAvoidKm > 0;
+  const isSenior = profile === "senior_couple" || profile === "senior_solo";
+  const isPureFamily =
+    profile === "family" &&
+    priorities.schools &&
+    priorities.parks &&
+    priorities.hospital &&
+    safetyActive;
+  const includePlaygrounds = priorities.schools;
+  const minAreaStrict = query.minRooms >= 3 ? 50 : 24;
+  const minAreaRelaxed = query.minRooms >= 3 ? 45 : 24;
+  const minPriceDkk = query.minRooms >= 3 ? 500_000 : 350_000;
+
+  const weightsFor = (kind: WeightKind): ScoringWeights => {
+    if (isPureFamily) {
+      if (kind === "raster") {
+        return { commute: 0.24, school: 0.24, afford: 0.20, green: 0.12, hosp: 0.10, avoid: 0.06, income: 0.04 };
+      }
+      if (kind === "relaxed") {
+        return { commute: 0.18, school: 0.34, afford: 0.22, green: 0.10, hosp: 0.06, avoid: 0.06, income: 0.04 };
+      }
+      return { commute: 0.24, school: 0.25, afford: 0.19, green: 0.12, hosp: 0.10, avoid: 0.06, income: 0.04 };
+    }
+
+    if (!priorities.schools && !priorities.parks && !priorities.hospital && !safetyActive) {
+      if (kind === "raster") {
+        return { commute: 0.62, school: 0, afford: 0.38, green: 0, hosp: 0, avoid: 0, income: 0 };
+      }
+      return { commute: 0.68, school: 0, afford: 0.32, green: 0, hosp: 0, avoid: 0, income: 0 };
+    }
+
+    if (isSenior) {
+      return normalizeWeights({
+        commute: 0.16,
+        afford: 0.24,
+        school: priorities.schools ? 0.16 : 0,
+        green: priorities.parks ? 0.22 : 0,
+        hosp: priorities.hospital ? 0.26 : 0,
+        avoid: safetyActive ? 0.10 : 0,
+        income: safetyActive ? 0.04 : 0,
+      });
+    }
+
+    return normalizeWeights({
+      commute: kind === "relaxed" && priorities.schools ? 0.28 : 0.40,
+      afford: 0.26,
+      school: priorities.schools ? (kind === "relaxed" ? 0.34 : 0.24) : 0,
+      green: priorities.parks ? 0.16 : 0,
+      hosp: priorities.hospital ? 0.10 : 0,
+      avoid: safetyActive ? 0.08 : 0,
+      income: safetyActive ? 0.04 : 0,
+    });
+  };
+
+  return {
+    profile,
+    priorities,
+    safetyActive,
+    isSenior,
+    isPureFamily,
+    includePlaygrounds,
+    minAreaStrict,
+    minAreaRelaxed,
+    minPriceDkk,
+    weightsFor,
+  };
+}
+
 function fitLabelForScore(score: number): FitLabel {
   return score >= 75 ? "Great fit" : score >= 58 ? "Good fit" : "Mixed";
 }
 
-function scoreCommute(commSec: number, maxCommuteSec: number): number {
-  return Math.max(0.15, 1.0 - 0.85 * Math.pow(commSec / maxCommuteSec, 0.85));
+function scoreCommuteCurve(commSec: number, maxCommuteSec: number, isPureFamily: boolean): number {
+  if (isPureFamily) {
+    return Math.max(0.15, 1.0 - 0.85 * Math.pow(commSec / maxCommuteSec, 0.85));
+  }
+  if (commSec > maxCommuteSec) {
+    const overFrac = (commSec - maxCommuteSec) / Math.max(60, maxCommuteSec);
+    return Math.max(0.02, 0.22 * Math.exp(-2.2 * overFrac));
+  }
+  const ratio = Math.min(1, Math.max(0, commSec / maxCommuteSec));
+  return Math.max(0.22, 1.0 - 0.78 * Math.pow(ratio, 1.8));
+}
+
+function scoreHouseAffordability(priceRatio: number, isPureFamily: boolean): number {
+  if (isPureFamily) {
+    return Math.max(0.15, Math.min(1.0, 1.15 - 0.72 * priceRatio));
+  }
+  return Math.max(0.65, Math.min(1.0, 1.15 - 0.45 * priceRatio));
 }
 
 function scoreIncome(medDisp: number): number {
@@ -466,7 +618,10 @@ export class LivabilityEngine {
     return t === 2;
   }
 
-  private greenScoreForNode(u: number): { score: number; playMin: number | null; parkMin: number | null } {
+  private greenScoreForNode(
+    u: number,
+    includePlaygrounds = true,
+  ): { score: number; playMin: number | null; parkMin: number | null } {
     if (!this.green) return { score: 0.65, playMin: null, parkMin: null };
     const playM = this.green.playDist10m[u] * 10;
     const parkM = this.green.parkDist10m[u] * 10;
@@ -475,8 +630,8 @@ export class LivabilityEngine {
     // Parks/forests/beaches: <= 400m (~5m walk) = 1.0, >= 1800m = 0.15
     const parkS = parkM <= 400 ? 1.0 : parkM >= 1800 ? 0.15 : 1.0 - ((parkM - 400) / 1400) * 0.85;
     return {
-      score: 0.55 * playS + 0.45 * parkS,
-      playMin: playM < 2500 ? Math.max(1, Math.round(playM / WALK_M_PER_MIN)) : null,
+      score: includePlaygrounds ? 0.55 * playS + 0.45 * parkS : parkS,
+      playMin: includePlaygrounds && playM < 2500 ? Math.max(1, Math.round(playM / WALK_M_PER_MIN)) : null,
       parkMin: parkM < 2500 ? Math.max(1, Math.round(parkM / WALK_M_PER_MIN)) : null,
     };
   }
@@ -491,6 +646,7 @@ export class LivabilityEngine {
 
   computePerfectSpotSpread(query: LivabilityQuery, edgeCost: Uint16Array): LivabilityResult {
     const tTotal0 = performance.now();
+    const cfg = resolveScoringConfig(query);
     const snap = snapToNearestNode(this.graph, query.workLat, query.workLon, 15_000);
     if (!snap) {
       return {
@@ -537,15 +693,15 @@ export class LivabilityEngine {
     let activeRelTier: Uint8Array | null = primarySolve.nodeRelTier;
     const solveMs = reach.elapsedMs;
 
-    const schoolField = this.getTopSchoolField(query);
-    const schoolTime = schoolField.timeSec;
-    const hospField = this.getHospitalField(edgeCost);
-    const hospitalTime = hospField.timeSec;
-    const hospitalIdxArr = hospField.hospIdx;
+    const schoolField = cfg.priorities.schools ? this.getTopSchoolField(query) : null;
+    const schoolTime = schoolField ? schoolField.timeSec : null;
+    const hospField = cfg.priorities.hospital ? this.getHospitalField(edgeCost) : null;
+    const hospitalTime = hospField ? hospField.timeSec : null;
+    const hospitalIdxArr = hospField ? hospField.hospIdx : null;
     const schoolMaxSec = query.schoolMaxMin * 60;
-    const activeAvoid = this.getActiveAvoidAreas(query.includePrevention);
+    const activeAvoid = cfg.safetyActive ? this.getActiveAvoidAreas(query.includePrevention) : [];
 
-    // 1. Build crisp Green-Amber-Red raster spreading outward from the Work Pin
+    // 1. Build crisp Green-Amber-Red raster spreading outward from the Work / Area Pin
     const tRaster0 = performance.now();
     const { settledCount, settledNodes, dist, costUnitScale } = reach;
     const { nodeLat, nodeLon } = this.graph;
@@ -629,12 +785,16 @@ export class LivabilityEngine {
         commGrid[idx] = tSec;
         offRoad[idx] = 0;
       }
-      const st = schoolTime[u];
-      if (st < schGrid[idx]) schGrid[idx] = st;
-      const ht = hospitalTime[u];
-      if (ht < hospGrid[idx]) hospGrid[idx] = ht;
-      if (this.green) {
-        const gs = this.greenScoreForNode(u).score;
+      if (schoolTime) {
+        const st = schoolTime[u];
+        if (st < schGrid[idx]) schGrid[idx] = st;
+      }
+      if (hospitalTime) {
+        const ht = hospitalTime[u];
+        if (ht < hospGrid[idx]) hospGrid[idx] = ht;
+      }
+      if (this.green && cfg.priorities.parks) {
+        const gs = this.greenScoreForNode(u, cfg.includePlaygrounds).score;
         if (gs > greenGrid[idx]) greenGrid[idx] = gs;
       }
     }
@@ -642,7 +802,7 @@ export class LivabilityEngine {
     // Splat live homes matching the selected homeType & minRooms floors onto affordability grid
     for (let i = 0; i < this.houses.length; i++) {
       const h = this.houses[i];
-      if (h.p < 500_000 || h.m2 < 50) continue;
+      if (h.p < cfg.minPriceDkk || h.m2 < cfg.minAreaStrict || h.r < 1) continue;
       if (!this.matchesHomeType(h.t, query.homeType)) continue;
       if (query.minRooms > 0 && h.r < query.minRooms) continue;
       if (h.lon < minLon || h.lon > maxLon || h.lat < minLat || h.lat > maxLat) continue;
@@ -689,15 +849,15 @@ export class LivabilityEngine {
                 bestT = nt;
                 bestD = nd;
               }
-              if (hospGrid[nIdx] < INF) {
+              if (hospitalTime && hospGrid[nIdx] < INF) {
                 const nh = hospGrid[nIdx] + stepM / offRoadSpeedMps;
                 if (nh < bestH) bestH = nh;
               }
-              if (greenGrid[nIdx] > bestG) {
+              if (cfg.priorities.parks && greenGrid[nIdx] > bestG) {
                 bestG = greenGrid[nIdx] * 0.97;
               }
             }
-            if (schGrid[nIdx] < INF && nd <= schMaxOffM) {
+            if (schoolTime && schGrid[nIdx] < INF && nd <= schMaxOffM) {
               const ns = schGrid[nIdx] + stepM / schOffRoadMps;
               if (ns < bestS) bestS = ns;
             }
@@ -788,15 +948,19 @@ export class LivabilityEngine {
       }
     }
 
-    // Coarse 36x36 municipality median income lookup
+    const rasterWeights = cfg.weightsFor("raster");
+
+    // Coarse 36x36 municipality median income lookup (when safety/income weight active)
     const incW = 36;
     const incH = 36;
-    const incSub = new Float32Array(incW * incH);
-    for (let iy = 0; iy < incH; iy++) {
-      const la = minLat + ((iy + 0.5) / incH) * (maxLat - minLat);
-      for (let ix = 0; ix < incW; ix++) {
-        const lo = minLon + ((ix + 0.5) / incW) * (maxLon - minLon);
-        incSub[iy * incW + ix] = this.nearestMunicipality(la, lo)?.medDisp ?? 320_000;
+    const incSub = rasterWeights.income > 0 ? new Float32Array(incW * incH) : null;
+    if (incSub) {
+      for (let iy = 0; iy < incH; iy++) {
+        const la = minLat + ((iy + 0.5) / incH) * (maxLat - minLat);
+        for (let ix = 0; ix < incW; ix++) {
+          const lo = minLon + ((ix + 0.5) / incW) * (maxLon - minLon);
+          incSub[iy * incW + ix] = this.nearestMunicipality(la, lo)?.medDisp ?? 320_000;
+        }
       }
     }
 
@@ -823,66 +987,84 @@ export class LivabilityEngine {
         const lon = minLon + x * dLon;
 
         const commFrac = tComm / maxCommuteSec;
-        const commuteScore = scoreCommute(tComm, maxCommuteSec);
+        const commuteScore = scoreCommuteCurve(tComm, maxCommuteSec, cfg.isPureFamily);
 
-        // 2. Kids' Independent School Access (<= 10m walk/bike)
-        const tSch = schGrid[idx];
-        const schoolScore =
-          tSch <= schoolMaxSec
-            ? 1.0 - 0.35 * (tSch / schoolMaxSec)
-            : tSch <= schoolMaxSec * 1.35
-              ? 0.32
-              : 0.08;
+        // 2. Kids' Independent School Access (<= 10m walk/bike, optional)
+        let schoolScore = 0;
+        if (schoolTime) {
+          const tSch = schGrid[idx];
+          schoolScore =
+            tSch <= schoolMaxSec
+              ? 1.0 - 0.35 * (tSch / schoolMaxSec)
+              : tSch <= schoolMaxSec * 1.35
+                ? 0.32
+                : 0.08;
+        }
 
         // 3. Budget Affordability
         const locPrice = smoothPrice[idx];
         let affordScore: number;
         if (locPrice > 0) {
           const ratio = locPrice / query.maxBudgetDkk;
-          const priceFactor =
-            ratio <= 0.78 ? 1.0 : ratio >= 1.65 ? 0.04 : 1.0 - (ratio - 0.78) / 0.87;
+          const priceFactor = cfg.isPureFamily
+            ? ratio <= 0.78
+              ? 1.0
+              : ratio >= 1.65
+                ? 0.04
+                : 1.0 - (ratio - 0.78) / 0.87
+            : ratio <= 0.78
+              ? 1.0
+              : ratio >= 1.55
+                ? 0.14
+                : 1.0 - ((ratio - 0.78) / 0.77) * 0.86;
           affordScore = 0.55 * priceFactor + 0.45 * Math.min(1, smoothAffRatio[idx] * 1.4);
         } else {
           affordScore = 0.45;
         }
 
-        // 4. Parks & Playgrounds nearby
-        const greenScore = greenGrid[idx] >= 0 ? greenGrid[idx] : 0.55;
+        // 4. Parks & Playgrounds nearby (optional)
+        const greenScore = cfg.priorities.parks
+          ? greenGrid[idx] >= 0
+            ? greenGrid[idx]
+            : 0.55
+          : 0;
 
-        // 5. Emergency Medical / Hospital drive access
-        const hospScore = this.hospitalScoreForSec(hospGrid[idx]);
+        // 5. Emergency Medical / Hospital drive access (optional)
+        const hospScore = hospitalTime ? this.hospitalScoreForSec(hospGrid[idx]) : 0;
 
-        // 6. Watch-list distance & local median income
-        let minAvSq = 999_999;
-        for (let k = 0; k < avLat.length; k++) {
-          const dy = (avLat[k] - lat) * KM_PER_DEG_LAT;
-          const dx = (avLon[k] - lon) * cosRow;
-          const d2 = dx * dx + dy * dy;
-          if (d2 < minAvSq) minAvSq = d2;
+        // 6. Watch-list distance & local median income (optional)
+        let minAvKm = 999;
+        let avoidScore = 0;
+        if (cfg.safetyActive) {
+          let minAvSq = 999_999;
+          for (let k = 0; k < avLat.length; k++) {
+            const dy = (avLat[k] - lat) * KM_PER_DEG_LAT;
+            const dx = (avLon[k] - lon) * cosRow;
+            const d2 = dx * dx + dy * dy;
+            if (d2 < minAvSq) minAvSq = d2;
+          }
+          minAvKm = Math.sqrt(minAvSq);
+          avoidScore =
+            minAvKm >= avoidKm * 1.5
+              ? 1.0
+              : minAvKm <= avoidKm * 0.5
+                ? 0.02
+                : (minAvKm - avoidKm * 0.5) / avoidKm;
         }
-        const minAvKm = Math.sqrt(minAvSq);
-        const avoidScore =
-          minAvKm >= avoidKm * 1.5
-            ? 1.0
-            : minAvKm <= avoidKm * 0.5
-              ? 0.02
-              : (minAvKm - avoidKm * 0.5) / avoidKm;
 
         const ix = Math.min(incW - 1, Math.floor((x / cols) * incW));
-        const incomeScore = scoreIncome(incSub[iy * incW + ix]);
+        const incomeScore = incSub ? scoreIncome(incSub[iy * incW + ix]) : 0;
 
-        // Family-balanced composite score:
-        // Commute 24% + Schools 24% + Affordability 20% + Parks & Play 12% + Emergency Care 10% + Safety/Income 10%
         let score =
-          0.24 * commuteScore +
-          0.24 * schoolScore +
-          0.20 * affordScore +
-          0.12 * greenScore +
-          0.10 * hospScore +
-          0.06 * avoidScore +
-          0.04 * incomeScore;
+          rasterWeights.commute * commuteScore +
+          rasterWeights.school * schoolScore +
+          rasterWeights.afford * affordScore +
+          rasterWeights.green * greenScore +
+          rasterWeights.hosp * hospScore +
+          rasterWeights.avoid * avoidScore +
+          rasterWeights.income * incomeScore;
 
-        if (minAvKm < avoidKm) {
+        if (cfg.safetyActive && minAvKm < avoidKm) {
           const frac = Math.max(0, minAvKm / avoidKm);
           score = Math.min(score, 0.04 + 0.24 * frac * frac);
         }
@@ -909,11 +1091,11 @@ export class LivabilityEngine {
       targetCellMeters: 600,
     });
 
-    // 3. Score ALL active Boligsiden houses & family apartments inside the Work commute & under budget!
-    //    If < 3 viable matches exist, progressively relax SOFT lines (rooms -> commute up to 60m -> home type)
-    //    while keeping Budget HARD and School Proximity HIGH priority!
-    const qualSchools = schoolField.qualifying;
-    const schoolIdxArr = schoolField.schoolIdx;
+    // 3. Score ALL active Boligsiden homes inside the Work/Area commute & under budget!
+    //    If < 3 viable matches exist (or 0 near qualifying schools when schools matter),
+    //    progressively relax SOFT lines (rooms -> commute up to 60m -> home type) while keeping Budget HARD!
+    const qualSchools = schoolField ? schoolField.qualifying : [];
+    const schoolIdxArr = schoolField ? schoolField.schoolIdx : null;
 
     const collectCandidates = (
       reachData: ReachResult,
@@ -927,11 +1109,12 @@ export class LivabilityEngine {
       let dreamCount = 0;
       const capDs = Math.round(commCapSec * reachData.costUnitScale);
       const rInvScale = 1 / reachData.costUnitScale;
+      const minArea = relaxedMode ? cfg.minAreaRelaxed : cfg.minAreaStrict;
+      const w = cfg.weightsFor(relaxedMode ? "relaxed" : "house");
 
       for (let i = 0; i < this.houses.length; i++) {
         const h = this.houses[i];
-        if (h.p < 500_000 || h.m2 < 45) continue; // Exclude parking/garages; allow compact 45m² in fallback
-        if (!relaxedMode && h.m2 < 50) continue;
+        if (h.p < cfg.minPriceDkk || h.m2 < minArea || h.r < 1) continue; // Exclude parking/garages
         if (h.p > query.maxBudgetDkk) continue; // Budget is ALWAYS a hard line!
         if (!this.matchesHomeType(h.t, homeTypeFilter)) continue;
         if (minRoomsFloor > 0 && h.r < minRoomsFloor) continue;
@@ -942,55 +1125,75 @@ export class LivabilityEngine {
         const commSec = dDs * rInvScale;
         const commMin = commSec / 60;
         const relTier = (relTierArr ? relTierArr[h.u] : 0) as TransitReliabilityTier;
-        const schSec = schoolTime[h.u];
-        const hasTopSchool = schSec <= schoolMaxSec;
-        const sIdx = hasTopSchool ? schoolIdxArr[h.u] : -1;
-        const matchedSch = sIdx >= 0 ? qualSchools[sIdx] : null;
-        const hospSec = hospitalTime[h.u];
-        const hospMin = hospSec < INF ? hospSec / 60 : null;
-        const hIdx = hospSec < INF ? hospitalIdxArr[h.u] : -1;
-        const hospName = hIdx >= 0 ? this.acuteHospitals[hIdx].name : null;
-        const greenInfo = this.greenScoreForNode(h.u);
 
-        const av = this.nearestAvoid(h.lat, h.lon, activeAvoid);
-        const farFromAvoid = av.km >= query.minAvoidKm;
+        const schSec = schoolTime ? schoolTime[h.u] : INF;
+        const hasTopSchool = Boolean(schoolTime && schoolIdxArr && schSec <= schoolMaxSec);
+        const sIdx = hasTopSchool && schoolIdxArr ? schoolIdxArr[h.u] : -1;
+        const matchedSch = sIdx >= 0 ? qualSchools[sIdx] : null;
+
+        const hospSec = hospitalTime ? hospitalTime[h.u] : INF;
+        const hospMin = hospSec < INF ? hospSec / 60 : null;
+        const hIdx = hospSec < INF && hospitalIdxArr ? hospitalIdxArr[h.u] : -1;
+        const hospName = hIdx >= 0 ? this.acuteHospitals[hIdx].name : null;
+
+        const greenInfo = cfg.priorities.parks
+          ? this.greenScoreForNode(h.u, cfg.includePlaygrounds)
+          : { score: 0, playMin: null, parkMin: null };
+
+        const av = cfg.safetyActive
+          ? this.nearestAvoid(h.lat, h.lon, activeAvoid)
+          : { km: 999, name: "" };
+        const farFromAvoid = !cfg.safetyActive || av.km >= query.minAvoidKm;
 
         const incProps = this.incomeByCode.get(h.kc);
         const medDisp = incProps ? incProps.medDisp : null;
         const avgWage = incProps ? incProps.avgWage : null;
 
-        const commScore = scoreCommute(commSec, commCapSec);
-        const schScore = hasTopSchool ? 1.0 - 0.35 * (schSec / schoolMaxSec) : 0.06;
-        const priceRatio = h.p / query.maxBudgetDkk;
-        const affScore = Math.max(0.15, Math.min(1.0, 1.15 - 0.72 * priceRatio));
-        const hospScore = this.hospitalScoreForSec(hospSec);
-        const avScore = farFromAvoid ? 1.0 : Math.max(0.02, (av.km / query.minAvoidKm) * 0.4);
-        const incScore = medDisp ? scoreIncome(medDisp) : 0.5;
+        const commScore = scoreCommuteCurve(
+          commSec,
+          cfg.isPureFamily ? commCapSec : maxCommuteSec,
+          cfg.isPureFamily,
+        );
+        const schScore = cfg.priorities.schools
+          ? hasTopSchool
+            ? 1.0 - 0.35 * (schSec / schoolMaxSec)
+            : 0.06
+          : 0;
+        const affScore = scoreHouseAffordability(h.p / query.maxBudgetDkk, cfg.isPureFamily);
+        const hospScore = cfg.priorities.hospital ? this.hospitalScoreForSec(hospSec) : 0;
+        const avScore = cfg.safetyActive
+          ? farFromAvoid
+            ? 1.0
+            : Math.max(0.02, (av.km / query.minAvoidKm) * 0.4)
+          : 0;
+        const incScore = w.income > 0 && medDisp ? scoreIncome(medDisp) : 0.5;
 
-        let total = relaxedMode
-          ? 0.18 * commScore +
-            0.34 * schScore +
-            0.22 * affScore +
-            0.10 * greenInfo.score +
-            0.06 * hospScore +
-            0.06 * avScore +
-            0.04 * incScore
-          : 0.24 * commScore +
-            0.25 * schScore +
-            0.19 * affScore +
-            0.12 * greenInfo.score +
-            0.10 * hospScore +
-            0.06 * avScore +
-            0.04 * incScore;
+        let total =
+          w.commute * commScore +
+          w.school * schScore +
+          w.afford * affScore +
+          w.green * greenInfo.score +
+          w.hosp * hospScore +
+          w.avoid * avScore +
+          w.income * incScore;
 
-        if (!farFromAvoid) {
+        if (cfg.safetyActive && !farFromAvoid) {
           total *= 0.38;
+        }
+
+        if (commSec > maxCommuteSec) {
+          if (!cfg.isPureFamily) {
+            const overRatio = commSec / Math.max(60, maxCommuteSec);
+            total = Math.min(total, Math.max(0.28, 0.72 - 0.35 * (overRatio - 1)));
+          } else {
+            total = Math.min(total, 0.74);
+          }
         }
 
         const score100 = Math.round(Math.max(0, Math.min(100, total * 100)));
         const fitLabel = fitLabelForScore(score100);
 
-        if (hasTopSchool && farFromAvoid) {
+        if (cfg.priorities.schools ? hasTopSchool && farFromAvoid : score100 >= 75 && farFromAvoid) {
           dreamCount++;
         }
 
@@ -1031,12 +1234,11 @@ export class LivabilityEngine {
     let relaxedNote: string | null = null;
 
     // Progressive Smart Fallback if < 3 viable homes match strict filters:
-    // Priority kept HARD: Price (budget) & School proximity; Soft lines relaxed in order:
-    //   1) Fewer rooms / smaller m² & gentler ER weight
-    //   2) Extend Work commute up to 60 min (1 hour)
-    //   3) Also include other home types (houses + apartments) within 60 min
+    // Priority kept HARD: Price (budget) & School proximity (when schools are enabled)
     const schoolLabel = query.steinerOnly ? "Rudolf Steiner schools" : "top schools";
-    const needsFallback = candidates.length < 3 || dreamHouseCount === 0;
+    const needsFallback = cfg.priorities.schools
+      ? candidates.length < 3 || dreamHouseCount === 0
+      : candidates.length < 3;
     if (needsFallback) {
       // Step 1: Relax rooms & size first (keep commute & homeType & budget)
       if (query.minRooms > 0) {
@@ -1049,20 +1251,22 @@ export class LivabilityEngine {
           query.homeType,
           true,
         );
-        if (step1.list.length >= 3 && (step1.dreamCount > 0 || dreamHouseCount === 0)) {
+        const meetsDream = !cfg.priorities.schools || step1.dreamCount > 0 || dreamHouseCount === 0;
+        if (step1.list.length >= 3 && meetsDream) {
           candidates = step1.list;
           dreamHouseCount = step1.dreamCount;
-          relaxedNote = `Few exact ${query.minRooms}+ room matches under budget — showing next-best homes with ${relaxedRooms > 0 ? `${relaxedRooms}+ rooms` : "flexible size"} (budget & ${schoolLabel} kept).`;
+          relaxedNote = cfg.priorities.schools
+            ? `Few exact ${query.minRooms}+ room matches under budget — showing next-best homes with ${relaxedRooms > 0 ? `${relaxedRooms}+ rooms` : "flexible size"} (budget & ${schoolLabel} kept).`
+            : `Few exact ${query.minRooms}+ room matches under budget — showing next-best homes with ${relaxedRooms > 0 ? `${relaxedRooms}+ rooms` : "flexible size"} (budget kept).`;
         }
       }
 
-      // Step 2: Still < 3 viable matches (or 0 near qualifying schools)? Extend Work commute up to 60 min!
-      if ((candidates.length < 3 || dreamHouseCount === 0) && query.maxCommuteMin < 60) {
+      // Step 2: Still < 3 viable matches (or 0 near qualifying schools)? Extend commute up to 60 min!
+      if ((candidates.length < 3 || (cfg.priorities.schools && dreamHouseCount === 0)) && query.maxCommuteMin < 60) {
         const extSolve = solveCommute(3600);
         const extReach = extSolve.reach;
         activeReach = extReach;
         activeRelTier = extSolve.nodeRelTier;
-        // Try requested rooms first within 60m, then relaxed rooms within 60m
         let step2 = collectCandidates(
           extReach,
           extSolve.nodeRelTier,
@@ -1071,20 +1275,21 @@ export class LivabilityEngine {
           query.homeType,
           true,
         );
-        let relaxedParts = ["commute up to 60 min"];
+        let relaxedParts = ["travel time up to 60 min"];
         if (step2.list.length < 3 && query.minRooms > 0) {
           step2 = collectCandidates(extReach, extSolve.nodeRelTier, 3600, 0, query.homeType, true);
-          relaxedParts = ["commute up to 60 min", "room/size limits"];
+          relaxedParts = ["travel time up to 60 min", "room/size limits"];
         }
-        // Step 3: If still < 3 and user restricted to House or Apartment only, include both within 60m
         if (step2.list.length < 3 && query.homeType !== "all") {
           step2 = collectCandidates(extReach, extSolve.nodeRelTier, 3600, 0, "all", true);
-          relaxedParts = ["commute up to 60 min", "rooms", "home type"];
+          relaxedParts = ["travel time up to 60 min", "rooms", "home type"];
         }
-        if (step2.list.length > candidates.length || step2.dreamCount > dreamHouseCount) {
+        if (step2.list.length > candidates.length || (cfg.priorities.schools && step2.dreamCount > dreamHouseCount)) {
           candidates = step2.list;
           dreamHouseCount = step2.dreamCount;
-          relaxedNote = `No exact matches in ${query.maxCommuteMin} min — showing next-best homes under budget by relaxing ${relaxedParts.join(" & ")} (${query.steinerOnly ? "Rudolf Steiner proximity" : "school proximity"} prioritized).`;
+          relaxedNote = cfg.priorities.schools
+            ? `No exact matches in ${query.maxCommuteMin} min — showing next-best homes under budget by relaxing ${relaxedParts.join(" & ")} (${query.steinerOnly ? "Rudolf Steiner proximity" : "school proximity"} prioritized).`
+            : `Few exact matches in ${query.maxCommuteMin} min — showing next-best homes under budget by relaxing ${relaxedParts.join(" & ")} (budget kept).`;
         }
       } else if (candidates.length < 3 && query.homeType !== "all") {
         // Already at 60m commute: relax homeType & rooms while keeping budget hard
@@ -1099,7 +1304,9 @@ export class LivabilityEngine {
         if (step3.list.length > candidates.length) {
           candidates = step3.list;
           dreamHouseCount = step3.dreamCount;
-          relaxedNote = `Few ${query.homeType === "house" ? "houses" : "apartments"} under budget — showing all home types & sizes (budget & ${schoolLabel} kept).`;
+          relaxedNote = cfg.priorities.schools
+            ? `Few ${query.homeType === "house" ? "houses" : "apartments"} under budget — showing all home types & sizes (budget & ${schoolLabel} kept).`
+            : `Few ${query.homeType === "house" ? "houses" : "apartments"} under budget — showing all home types & sizes (budget kept).`;
         }
       }
     }
@@ -1128,7 +1335,6 @@ export class LivabilityEngine {
       }
     }
 
-
     return {
       snap,
       raster: {
@@ -1150,7 +1356,7 @@ export class LivabilityEngine {
 
   /**
    * Instant (<0.5 ms) neighborhood inspection for any tapped point on the map,
-   * explaining why that area is green, amber, or red using the cached Work, School & Hospital fields.
+   * explaining why that area is green, amber, or red using the cached fields and active profile priorities.
    */
   inspectLocation(
     lat: number,
@@ -1158,6 +1364,8 @@ export class LivabilityEngine {
     query: LivabilityQuery,
     edgeCost: Uint16Array,
   ): NeighborhoodSnapshot | null {
+    const cfg = resolveScoringConfig(query);
+    const w = cfg.weightsFor("inspect");
     const snap = snapToNearestNode(this.graph, lat, lon, 3000);
     if (!snap) return null;
     const u = snap.node;
@@ -1177,26 +1385,28 @@ export class LivabilityEngine {
     const maxCommuteSec = query.maxCommuteMin * 60;
     const commuteMin = Number.isFinite(commSec) && commSec <= Math.max(maxCommuteSec, 3600) ? commSec / 60 : null;
 
-    const schField = this.getTopSchoolField(query);
-    const schSec = schField.timeSec[u];
+    const schField = cfg.priorities.schools ? this.getTopSchoolField(query) : null;
+    const schSec = schField ? schField.timeSec[u] : INF;
     const schMaxSec = query.schoolMaxMin * 60;
-    const sIdx = schSec <= schMaxSec ? schField.schoolIdx[u] : -1;
-    const sch = sIdx >= 0 ? schField.qualifying[sIdx] : null;
+    const sIdx = schField && schSec <= schMaxSec ? schField.schoolIdx[u] : -1;
+    const sch = schField && sIdx >= 0 ? schField.qualifying[sIdx] : null;
 
-    const hospField = this.getHospitalField(edgeCost);
-    const hospSec = hospField.timeSec[u];
+    const hospField = cfg.priorities.hospital ? this.getHospitalField(edgeCost) : null;
+    const hospSec = hospField ? hospField.timeSec[u] : INF;
     const hospitalMin = hospSec < INF ? hospSec / 60 : null;
-    const hIdx = hospSec < INF ? hospField.hospIdx[u] : -1;
+    const hIdx = hospField && hospSec < INF ? hospField.hospIdx[u] : -1;
     const hospitalName = hIdx >= 0 ? this.acuteHospitals[hIdx].name : null;
 
-    const greenInfo = this.greenScoreForNode(u);
-    const activeAvoid = this.getActiveAvoidAreas(query.includePrevention);
-    const av = this.nearestAvoid(lat, lon, activeAvoid);
+    const greenInfo = cfg.priorities.parks
+      ? this.greenScoreForNode(u, cfg.includePlaygrounds)
+      : { score: 0, playMin: null, parkMin: null };
+    const activeAvoid = cfg.safetyActive ? this.getActiveAvoidAreas(query.includePrevention) : [];
+    const av = cfg.safetyActive ? this.nearestAvoid(lat, lon, activeAvoid) : { km: 999, name: "" };
 
     const localPrices: number[] = [];
     for (let i = 0; i < this.houses.length; i++) {
       const h = this.houses[i];
-      if (h.p < 500_000 || h.m2 < 50) continue;
+      if (h.p < cfg.minPriceDkk || h.m2 < cfg.minAreaStrict || h.r < 1) continue;
       if (!this.matchesHomeType(h.t, query.homeType)) continue;
       if (query.minRooms > 0 && h.r < query.minRooms) continue;
       if (approxDistKm(lat, lon, h.lat, h.lon) <= 2.2) {
@@ -1209,25 +1419,44 @@ export class LivabilityEngine {
 
     const muni = this.nearestMunicipality(lat, lon);
 
-    const commScore = commuteMin !== null ? scoreCommute(commuteMin * 60, maxCommuteSec) : 0.1;
-    const schScore = sch ? 1.0 - 0.35 * (schSec / schMaxSec) : 0.08;
+    const commScore =
+      commuteMin !== null
+        ? scoreCommuteCurve(commuteMin * 60, maxCommuteSec, cfg.isPureFamily)
+        : 0.1;
+    const schScore = cfg.priorities.schools
+      ? sch
+        ? 1.0 - 0.35 * (schSec / schMaxSec)
+        : 0.08
+      : 0;
     const affScore =
       localMedianPrice !== null
-        ? Math.max(0.08, Math.min(1.0, 1.25 - 0.72 * (localMedianPrice / query.maxBudgetDkk)))
+        ? cfg.isPureFamily
+          ? Math.max(0.08, Math.min(1.0, 1.25 - 0.72 * (localMedianPrice / query.maxBudgetDkk)))
+          : Math.max(0.25, Math.min(1.0, 1.28 - 0.64 * (localMedianPrice / query.maxBudgetDkk)))
         : 0.45;
-    const hospScore = this.hospitalScoreForSec(hospSec);
-    const avScore = av.km >= query.minAvoidKm ? 1.0 : Math.max(0.02, (av.km / query.minAvoidKm) * 0.4);
-    const incScore = muni ? scoreIncome(muni.medDisp) : 0.5;
+    const hospScore = cfg.priorities.hospital ? this.hospitalScoreForSec(hospSec) : 0;
+    const avScore = cfg.safetyActive
+      ? av.km >= query.minAvoidKm
+        ? 1.0
+        : Math.max(0.02, (av.km / query.minAvoidKm) * 0.4)
+      : 0;
+    const incScore = w.income > 0 && muni ? scoreIncome(muni.medDisp) : 0.5;
 
     let raw =
-      0.24 * commScore +
-      0.25 * schScore +
-      0.19 * affScore +
-      0.12 * greenInfo.score +
-      0.10 * hospScore +
-      0.06 * avScore +
-      0.04 * incScore;
-    if (av.km < query.minAvoidKm) raw *= 0.38;
+      w.commute * commScore +
+      w.school * schScore +
+      w.afford * affScore +
+      w.green * greenInfo.score +
+      w.hosp * hospScore +
+      w.avoid * avScore +
+      w.income * incScore;
+    if (cfg.safetyActive && av.km < query.minAvoidKm) raw *= 0.38;
+    if (commuteMin === null) {
+      raw = Math.min(raw, 0.42);
+    } else if (commuteMin > query.maxCommuteMin) {
+      const overRatio = commuteMin / Math.max(1, query.maxCommuteMin);
+      raw = Math.min(raw, Math.max(0.28, 0.72 - 0.35 * (overRatio - 1)));
+    }
 
     const score = Math.round(Math.max(0, Math.min(100, raw * 100)));
     const fitLabel = fitLabelForScore(score);
