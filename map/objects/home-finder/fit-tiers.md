@@ -3,7 +3,7 @@ type: object
 cluster: home-finder
 universe: live
 status: verified
-verified: 2026-12-06 @ 5db924d
+verified: 2026-12-06 @ 591b828
 entity: apps/home-finder/src/format.ts
 description: Great / Good / Mixed thresholds (75 / 58) and their colours, defined in three places that must agree
 ---
