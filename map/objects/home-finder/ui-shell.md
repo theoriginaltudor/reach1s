@@ -18,6 +18,10 @@ Vanilla TypeScript keeps the bundle to MapLibre plus app code. Render modules ta
 
 Visual identity: a light paper UI (`--paper`, petrol `--ink`, hairline `--rule`) in Schibsted Grotesk, sentence case. Dannebrog red `--signal` is reserved for the work/area pin and the saved heart, so don't use it elsewhere. Home rows (`.home-row`) read like a Danish listing: the full price via `fmtKr()` (`3.445.000 kr.`) is the hero, and specs are separated by space, not middle dots. Compact places use `fmtKrShort()` (`4.5M kr.`).
 
+Dark mode follows the device (`prefers-color-scheme`). There is no in-app toggle. `style.css` redefines every token in one dark block, and the map follows: `mapPalette()` reads the map-only tokens (`--map-ink`, `--watch-*`, `--income-*`, `--dot-ring`), and on a live switch `HomeFinderMapView` swaps the basemap (OpenFreeMap positron ↔ dark), then rebuilds its overlays from the last data it was given. Colour belongs in a token, not a hex value in a rule; otherwise one theme breaks.
+
+On open, a saved camera keeps its centre but never opens closer than the overview zoom (9.1 phone, 9.7 desktop for Home Finder).
+
 ## Shape
 
 | Module | Job |
@@ -30,7 +34,7 @@ Visual identity: a light paper UI (`--paper`, petrol `--ink`, hairline `--rule`)
 | `map-view.ts` | MapLibre wrapper: layers, markers, popups; reads CSS tokens for paint |
 | `style.css` | tokens at the top, then components, then `@media (max-width: 720px)` |
 
-Citations: `apps/home-finder/src/main.ts:252`, `apps/home-finder/src/main.ts:566`, `apps/home-finder/src/main.ts:836`, `apps/home-finder/src/main.ts:850`, `apps/home-finder/src/main.ts:866`, `apps/home-finder/src/main.ts:1184`, `apps/home-finder/src/ui/home-list.ts:45`, `apps/home-finder/src/ui/mobile-sheet.ts:26`, `apps/home-finder/src/map-view.ts:65`
+Citations: `apps/home-finder/src/main.ts:252`, `apps/home-finder/src/main.ts:566`, `apps/home-finder/src/main.ts:836`, `apps/home-finder/src/main.ts:850`, `apps/home-finder/src/main.ts:866`, `apps/home-finder/src/main.ts:1184`, `apps/home-finder/src/ui/home-list.ts:45`, `apps/home-finder/src/ui/mobile-sheet.ts:26`, `apps/home-finder/src/map-view.ts:101`, `apps/home-finder/src/map-view.ts:171`
 
 ## Connected to
 
@@ -38,7 +42,7 @@ Citations: `apps/home-finder/src/main.ts:252`, `apps/home-finder/src/main.ts:566
 
 ## If you change this
 
-- **Hits:** renaming an element ID in `index.html` breaks the `getElementById` lookups in `main.ts` and `setup.ts`, which only fail at runtime. Changing token names breaks `cssToken()` in `map-view.ts`, which silently falls back to hardcoded colours.
+- **Hits:** adding a colour outside the tokens leaves it unthemed in dark mode. Renaming an element ID in `index.html` breaks the `getElementById` lookups in `main.ts` and `setup.ts`, which only fail at runtime. Changing token names breaks `mapPalette()` in `map-view.ts`, which silently falls back to the light hex values, even in dark mode.
 - **Does not hit:** engines or data.
 
 ## Surfaces

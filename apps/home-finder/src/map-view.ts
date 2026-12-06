@@ -37,8 +37,11 @@ const TRANSPARENT_1PX =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
 const EMPTY_FC: GeoJSON.FeatureCollection = { type: "FeatureCollection", features: [] };
 const INTERACTIVE_DOT_LAYERS = ["schools-dots", "spot-houses-dots", "spot-avoid-dots"] as const;
-/** Petrol ink, the UI's text colour; used for fine linework on the map. */
-const INK = "#14303A";
+const BASEMAP = {
+  light: "https://tiles.openfreemap.org/styles/positron",
+  dark: "https://tiles.openfreemap.org/styles/dark",
+} as const;
+const DARK_QUERY = "(prefers-color-scheme: dark)";
 /** Home dot radius by zoom; the ink outline layer draws just outside it. */
 const HOUSE_DOT_RADIUS: [number, number][] = [
   [7, 3.6],
@@ -62,13 +65,47 @@ function cssToken(name: string, fallback: string): string {
   return v || fallback;
 }
 
+function prefersDark(): boolean {
+  return window.matchMedia(DARK_QUERY).matches;
+}
+
+/**
+ * Map paint for the current colour scheme. Every value comes from a `:root` token in
+ * style.css, which redefines them under `prefers-color-scheme: dark`; the fallbacks are
+ * the light-theme values.
+ */
+function mapPalette() {
+  return {
+    ink: cssToken("--map-ink", "#14303A"),
+    ink2: cssToken("--map-ink-2", "#52666C"),
+    dotRing: cssToken("--dot-ring", "#FFFFFF"),
+    band1: cssToken("--band-1", "#A9C6E8"),
+    band2: cssToken("--band-2", "#4C86C6"),
+    band3: cssToken("--band-3", "#1D4E89"),
+    fitGreat: cssToken("--fit-great", "#1F7A4D"),
+    fitGood: cssToken("--fit-good", "#86B07A"),
+    fitMixed: cssToken("--fit-mixed", "#C98F2E"),
+    watch1: cssToken("--watch-1", "#6B3A16"),
+    watch2: cssToken("--watch-2", "#8A5A12"),
+    watch3: cssToken("--watch-3", "#B7791F"),
+    income: [
+      cssToken("--income-0", "#E3EAE8"),
+      cssToken("--income-1", "#B6C8C9"),
+      cssToken("--income-2", "#7E9DA3"),
+      cssToken("--income-3", "#45707A"),
+      cssToken("--income-4", "#14303A"),
+    ],
+  };
+}
+
 export class HomeFinderMapView {
   private readonly map: maplibregl.Map;
   private readonly callbacks: HomeFinderMapCallbacks;
   private readonly spotCanvas = document.createElement("canvas");
   private readonly markers: Record<HomeFinderMode, maplibregl.Marker>;
-  private readonly pendingSources = new Map<string, GeoJSON.FeatureCollection>();
-  private pendingRaster: RasterImageUpdate | null = null;
+  /** Latest data per source, so a basemap swap (light/dark) can rebuild the overlays. */
+  private readonly sourceData = new Map<string, GeoJSON.FeatureCollection>();
+  private lastRaster: RasterImageUpdate | null = null;
   private loaded = false;
   private currentMode: HomeFinderMode = "spot";
   private lastVisibility: HomeFinderVisibility = {
@@ -96,21 +133,17 @@ export class HomeFinderMapView {
             initialCoords.spot.lon - (desktop ? 0.18 : 0.08),
             initialCoords.spot.lat + 0.02,
           ];
-    const zoom = camera
-      ? camera.zoom
-      : this.currentMode === "schools"
-        ? desktop
-          ? 12.2
-          : 11.4
-        : desktop
-          ? 9.7
-          : 9.1;
+    const overviewZoom =
+      this.currentMode === "schools" ? (desktop ? 12.2 : 11.4) : desktop ? 9.7 : 9.1;
+    // The saved camera is wherever the last session ended, often zoomed onto one home.
+    // Keep its centre but open no closer than the overview, so you can see where you are.
+    const zoom = camera ? Math.min(camera.zoom, overviewZoom) : overviewZoom;
 
     this.map = new maplibregl.Map({
       container,
       center,
       zoom,
-      style: "https://tiles.openfreemap.org/styles/positron",
+      style: prefersDark() ? BASEMAP.dark : BASEMAP.light,
       attributionControl: false,
     });
     // Zoom buttons are hidden on phones via CSS (pinch is available there); the compact
@@ -130,20 +163,15 @@ export class HomeFinderMapView {
     };
     this.markers[this.currentMode].addTo(this.map);
 
-    this.map.on("load", () => {
-      this.loaded = true;
-      this.registerLayers();
-      for (const [id, data] of this.pendingSources) {
-        const src = this.map.getSource(id) as maplibregl.GeoJSONSource | undefined;
-        src?.setData(data);
-      }
-      this.pendingSources.clear();
-      if (this.pendingRaster) {
-        const src = this.map.getSource("spot-spread") as maplibregl.ImageSource | undefined;
-        src?.updateImage(this.pendingRaster);
-        this.pendingRaster = null;
-      }
-      this.syncMode(this.currentMode, this.lastVisibility);
+    this.map.on("load", () => this.onStyleReady());
+    this.bindLayerEvents();
+
+    // Follow the device's light/dark setting live: swap the basemap, then rebuild the
+    // overlays with the other theme's tokens and the data they last held.
+    window.matchMedia(DARK_QUERY).addEventListener("change", () => {
+      this.loaded = false;
+      this.map.once("style.load", () => this.onStyleReady());
+      this.map.setStyle(prefersDark() ? BASEMAP.dark : BASEMAP.light, { diff: false });
     });
 
     this.map.on("click", (e) => {
@@ -173,8 +201,22 @@ export class HomeFinderMapView {
     return marker;
   }
 
+  /** Adds the overlays to a freshly loaded style and refills them. */
+  private onStyleReady(): void {
+    this.registerLayers();
+    this.loaded = true;
+    for (const [id, data] of this.sourceData) {
+      (this.map.getSource(id) as maplibregl.GeoJSONSource | undefined)?.setData(data);
+    }
+    if (this.lastRaster) {
+      (this.map.getSource("spot-spread") as maplibregl.ImageSource | undefined)?.updateImage(this.lastRaster);
+    }
+    this.syncMode(this.currentMode, this.lastVisibility);
+  }
+
   private registerLayers(): void {
     if (this.map.getSource("schools-zones")) return;
+    const c = mapPalette();
     const firstSymbolId = this.map.getStyle().layers?.find((l) => l.type === "symbol")?.id;
 
     this.map.addSource("schools-zones", { type: "geojson", data: EMPTY_FC });
@@ -185,7 +227,7 @@ export class HomeFinderMapView {
         source: "schools-zones",
         layout: { visibility: "none" },
         paint: {
-          "fill-color": cssToken("--band-2", "#4C86C6"),
+          "fill-color": c.band2,
           "fill-opacity": ["case", ["<=", ["get", "thresholdMin"], 5.5], 0.2, 0.11],
         },
       },
@@ -197,7 +239,7 @@ export class HomeFinderMapView {
         type: "line",
         source: "schools-zones",
         layout: { visibility: "none" },
-        paint: { "line-color": cssToken("--band-3", "#1D4E89"), "line-width": 1, "line-opacity": 0.5 },
+        paint: { "line-color": c.band3, "line-width": 1, "line-opacity": 0.5 },
       },
       firstSymbolId,
     );
@@ -209,7 +251,7 @@ export class HomeFinderMapView {
         type: "fill",
         source: "schools-home",
         layout: { visibility: "none" },
-        paint: { "fill-color": INK, "fill-opacity": 0.07 },
+        paint: { "fill-color": c.ink, "fill-opacity": 0.07 },
       },
       firstSymbolId,
     );
@@ -219,7 +261,7 @@ export class HomeFinderMapView {
         type: "line",
         source: "schools-home",
         layout: { visibility: "none" },
-        paint: { "line-color": INK, "line-width": 2, "line-opacity": 0.9 },
+        paint: { "line-color": c.ink, "line-width": 2, "line-opacity": 0.9 },
       },
       firstSymbolId,
     );
@@ -242,12 +284,12 @@ export class HomeFinderMapView {
         "circle-color": [
           "match",
           ["get", "band"],
-          3, cssToken("--band-3", "#1D4E89"),
-          2, cssToken("--band-2", "#4C86C6"),
-          1, cssToken("--band-1", "#A9C6E8"),
+          3, c.band3,
+          2, c.band2,
+          1, c.band1,
           "#9AA8AD",
         ],
-        "circle-stroke-color": ["case", ["==", ["get", "q"], 1], INK, "#ffffff"],
+        "circle-stroke-color": ["case", ["==", ["get", "q"], 1], c.ink, c.dotRing],
         "circle-stroke-width": ["case", ["==", ["get", "q"], 1], 1.6, 1.0],
         "circle-opacity": ["case", ["==", ["get", "q"], 1], 1, 0.62],
       },
@@ -265,11 +307,11 @@ export class HomeFinderMapView {
             "interpolate",
             ["linear"],
             ["get", "medDisp"],
-            255000, "#E3EAE8",
-            300000, "#B6C8C9",
-            350000, "#7E9DA3",
-            410000, "#45707A",
-            480000, INK,
+            255000, c.income[0],
+            300000, c.income[1],
+            350000, c.income[2],
+            410000, c.income[3],
+            480000, c.income[4],
           ],
           "fill-opacity": 0.4,
         },
@@ -282,7 +324,7 @@ export class HomeFinderMapView {
         type: "line",
         source: "spot-income",
         layout: { visibility: "none" },
-        paint: { "line-color": "#52666C", "line-width": 0.8, "line-opacity": 0.5 },
+        paint: { "line-color": c.ink2, "line-width": 0.8, "line-opacity": 0.5 },
       },
       firstSymbolId,
     );
@@ -320,7 +362,7 @@ export class HomeFinderMapView {
         source: "spot-rings",
         layout: { visibility: "visible" },
         paint: {
-          "line-color": INK,
+          "line-color": c.ink,
           "line-width": 1,
           "line-opacity": 0.4,
           "line-dasharray": [3, 2],
@@ -340,9 +382,9 @@ export class HomeFinderMapView {
           "fill-color": [
             "match",
             ["get", "cat"],
-            "parallelsamfund", "#6B3A16",
-            "udsat", "#8A5A12",
-            "#C98F2E",
+            "parallelsamfund", c.watch1,
+            "udsat", c.watch2,
+            c.fitMixed,
           ],
           "fill-opacity": 0.12,
         },
@@ -359,9 +401,9 @@ export class HomeFinderMapView {
           "line-color": [
             "match",
             ["get", "cat"],
-            "parallelsamfund", "#6B3A16",
-            "udsat", "#8A5A12",
-            "#B7791F",
+            "parallelsamfund", c.watch1,
+            "udsat", c.watch2,
+            c.watch3,
           ],
           "line-width": 1.2,
           "line-dasharray": [2, 2],
@@ -382,11 +424,11 @@ export class HomeFinderMapView {
         "circle-color": [
           "match",
           ["get", "cat"],
-          "parallelsamfund", "#6B3A16",
-          "udsat", "#8A5A12",
-          "#B7791F",
+          "parallelsamfund", c.watch1,
+          "udsat", c.watch2,
+          c.watch3,
         ],
-        "circle-stroke-color": "#ffffff",
+        "circle-stroke-color": c.dotRing,
         "circle-stroke-width": 1.5,
       },
     });
@@ -406,7 +448,7 @@ export class HomeFinderMapView {
           ["zoom"],
           ...HOUSE_DOT_RADIUS.flatMap(([z, r]) => [z, r + HOUSE_DOT_STROKE + 0.9]),
         ],
-        "circle-color": INK,
+        "circle-color": c.ink,
         "circle-opacity": 0.75,
       },
     });
@@ -420,16 +462,23 @@ export class HomeFinderMapView {
         "circle-color": [
           "step",
           ["get", "score"],
-          cssToken("--fit-mixed", "#C98F2E"),
-          FIT_GOOD_MIN, cssToken("--fit-good", "#86B07A"),
-          FIT_GREAT_MIN, cssToken("--fit-great", "#1F7A4D"),
+          c.fitMixed,
+          FIT_GOOD_MIN, c.fitGood,
+          FIT_GREAT_MIN, c.fitGreat,
         ],
-        "circle-stroke-color": "#ffffff",
+        "circle-stroke-color": c.dotRing,
         "circle-stroke-width": HOUSE_DOT_STROKE,
         "circle-opacity": 1,
       },
     });
 
+  }
+
+  /**
+   * Layer-scoped listeners live on the map, not the style, so they survive a basemap
+   * swap; bind them once. MapLibre skips layers that don't exist yet.
+   */
+  private bindLayerEvents(): void {
     for (const lyr of INTERACTIVE_DOT_LAYERS) {
       this.map.on("mouseenter", lyr, () => {
         this.map.getCanvas().style.cursor = "pointer";
@@ -507,10 +556,8 @@ export class HomeFinderMapView {
 
   setGeoJson(sourceId: string, data: GeoJSON.FeatureCollection | null): void {
     const fc = data ?? EMPTY_FC;
-    if (!this.loaded) {
-      this.pendingSources.set(sourceId, fc);
-      return;
-    }
+    this.sourceData.set(sourceId, fc);
+    if (!this.loaded) return;
     const src = this.map.getSource(sourceId) as maplibregl.GeoJSONSource | undefined;
     src?.setData(fc);
   }
@@ -535,10 +582,8 @@ export class HomeFinderMapView {
         [minLon, minLat],
       ],
     };
-    if (!this.loaded) {
-      this.pendingRaster = update;
-      return;
-    }
+    this.lastRaster = update;
+    if (!this.loaded) return;
     const src = this.map.getSource("spot-spread") as maplibregl.ImageSource | undefined;
     src?.updateImage(update);
   }
