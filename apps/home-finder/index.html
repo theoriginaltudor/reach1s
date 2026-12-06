@@ -3,13 +3,13 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#101a1c" />
-    <title>Home Finder · Denmark</title>
+    <meta name="theme-color" content="#EEF1EE" />
+    <title>Home Finder Denmark</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
       rel="stylesheet"
-      href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,500..800&family=Inter:opsz,wght@14..32,400..700&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400..900&display=swap"
     />
   </head>
   <body>
@@ -22,7 +22,6 @@
 
     <header class="mobile-bar" id="mobile-bar">
       <div class="mobile-brand" id="mobile-brand">
-        <span class="brand-dot"></span>
         <span class="mobile-title" id="mobile-title">Home Finder</span>
         <span class="mobile-latency" id="mobile-latency">Loading…</span>
       </div>
@@ -49,10 +48,9 @@
       <div class="hud-header">
         <div class="brand" id="hud-brand-row">
           <div class="brand-trigger" id="hud-brand-trigger">
-            <span class="brand-dot"></span>
             <div class="brand-titles">
-              <h1>Home Finder</h1>
-              <p class="subtitle" id="hud-subtitle">Family Home Finder · Denmark</p>
+              <h1>Home Finder <span class="brand-place">Denmark</span></h1>
+              <p class="subtitle" id="hud-subtitle">For a family with kids</p>
             </div>
           </div>
           <div class="tools-menu-wrap" id="tools-menu-wrap">
@@ -68,16 +66,16 @@
             <div class="tools-dropdown" id="tools-dropdown" role="menu" hidden>
               <button type="button" class="tools-item active" data-mode="spot" role="menuitem">
                 <span>Home Finder</span>
-                <small id="tools-spot-sub">Travel, budget, priorities &amp; homes</small>
+                <small id="tools-spot-sub">Commute, budget, priorities and homes</small>
               </button>
               <button type="button" class="tools-item" data-mode="schools" role="menuitem">
                 <span>Schools Explorer</span>
-                <small>All 1,228 ranked schools (walk &amp; bike)</small>
+                <small>All 1,228 ranked schools, by walk or bike</small>
               </button>
               <div class="tools-divider" role="separator"></div>
               <button type="button" class="tools-item" id="tools-open-setup" role="menuitem">
-                <span>Change setup…</span>
-                <small>Life stage &amp; default priorities</small>
+                <span>Change setup</span>
+                <small>Who the home is for, and default priorities</small>
               </button>
             </div>
           </div>
@@ -99,7 +97,7 @@
                 type="text"
                 id="work-search-input"
                 value="Copenhagen Center"
-                placeholder="Search city or drag purple W pin…"
+                placeholder="Search a city, or drag the red W pin"
                 autocomplete="off"
               />
             </div>
@@ -115,7 +113,7 @@
           <div class="budget-block" id="spot-budget-block">
             <div class="budget-head">
               <label class="field-label" for="spot-budget-slider">Max budget</label>
-              <span class="budget-val" id="spot-budget-val">4.5M DKK</span>
+              <span class="budget-val" id="spot-budget-val">4.5M kr.</span>
             </div>
             <input type="range" id="spot-budget-slider" min="1" max="15" step="0.5" value="4.5" />
           </div>
@@ -138,7 +136,7 @@
             aria-expanded="false"
           >
             <span class="customize-summary" id="spot-active-summary">
-              30m rush commute · Bike 10m to school · 3+ rooms
+              30 min 8:00 rush, bike 10 min to school, 3+ rooms
             </span>
             <span class="customize-caret" id="spot-filters-caret">More filters</span>
           </button>
@@ -169,20 +167,20 @@
             <div class="drawer-field">
               <span class="field-label" id="spot-commute-label">Max drive to work</span>
               <div class="seg-group" id="spot-commute-group">
-                <button type="button" class="seg-btn" data-cmin="15">15m</button>
-                <button type="button" class="seg-btn" data-cmin="20">20m</button>
-                <button type="button" class="seg-btn active" data-cmin="30">30m</button>
-                <button type="button" class="seg-btn" data-cmin="45">45m</button>
-                <button type="button" class="seg-btn" data-cmin="60">60m</button>
+                <button type="button" class="seg-btn" data-cmin="15">15 min</button>
+                <button type="button" class="seg-btn" data-cmin="20">20 min</button>
+                <button type="button" class="seg-btn active" data-cmin="30">30 min</button>
+                <button type="button" class="seg-btn" data-cmin="45">45 min</button>
+                <button type="button" class="seg-btn" data-cmin="60">60 min</button>
               </div>
             </div>
 
             <div class="drawer-field" id="spot-traffic-field">
               <span class="field-label" id="spot-traffic-label">Commute traffic</span>
               <div class="seg-group" id="spot-traffic-group">
-                <button type="button" class="seg-btn active" data-tprof="morning-peak">08:00 Rush</button>
+                <button type="button" class="seg-btn active" data-tprof="morning-peak">8:00 rush</button>
                 <button type="button" class="seg-btn" data-tprof="midday">Midday</button>
-                <button type="button" class="seg-btn" data-tprof="evening-peak">16:30 Rush</button>
+                <button type="button" class="seg-btn" data-tprof="evening-peak">16:30 rush</button>
                 <button type="button" class="seg-btn" data-tprof="free-flow">No traffic</button>
               </div>
             </div>
@@ -276,14 +274,14 @@
             </div>
           </div>
           <div class="homes-list" id="spot-houses-list"></div>
-          <p class="tap-tip" id="spot-tap-tip">Tap the map to check any neighborhood, or drag the purple <strong>W</strong> pin to move work.</p>
+          <p class="tap-tip" id="spot-tap-tip">Tap the map to check any neighborhood. Drag the red <strong>W</strong> pin to move work.</p>
         </div>
       </div>
 
       <div class="hud-collapsible" id="panel-schools" hidden>
         <div class="school-controls">
           <div class="drawer-field">
-            <span class="field-label">Kids' travel mode &amp; max time</span>
+            <span class="field-label">Kids' travel mode and max time</span>
             <div class="school-row">
               <div class="seg-group" id="school-mode-group">
                 <button type="button" class="seg-btn" data-mode="walk">Walk</button>
@@ -298,7 +296,7 @@
           </div>
 
           <div class="drawer-field">
-            <span class="field-label">School type &amp; ranking</span>
+            <span class="field-label">School type and ranking</span>
             <div class="school-row">
               <div class="seg-group" id="school-type-group">
                 <button type="button" class="seg-btn active" data-stype="all">All</button>
@@ -360,12 +358,8 @@
       <div class="setup-card">
         <div class="setup-header">
           <div class="setup-header-top">
-            <div class="setup-brand">
-              <span class="brand-dot"></span>
-              <span class="setup-kicker">Quick setup</span>
-            </div>
+            <span class="setup-step-badge" id="setup-step-badge">Step 1 of 2</span>
             <div class="setup-header-right">
-              <span class="setup-step-badge" id="setup-step-badge">1 / 2</span>
               <button type="button" class="setup-close-btn" id="setup-close-btn" aria-label="Skip setup">
                 <span aria-hidden="true">✕</span>
               </button>
@@ -397,7 +391,7 @@
                     type="text"
                     id="setup-work-input"
                     value="Copenhagen Center"
-                    placeholder="Search Danish city or workplace…"
+                    placeholder="Search a Danish city or workplace"
                     autocomplete="off"
                   />
                 </div>
@@ -407,7 +401,7 @@
             </div>
 
             <div class="setup-field">
-              <span class="field-label" id="setup-travel-label">Commute mode &amp; max time</span>
+              <span class="field-label" id="setup-travel-label">Commute mode and max time</span>
               <div class="setup-travel-stack">
                 <div class="seg-group" id="setup-commute-mode-group" role="group" aria-label="Travel mode">
                   <button type="button" class="seg-btn" data-cmode="car">Car</button>
@@ -415,11 +409,11 @@
                   <button type="button" class="seg-btn" data-cmode="bike_transit">Bike + Train</button>
                 </div>
                 <div class="seg-group" id="setup-commute-min-group" role="group" aria-label="Max travel time">
-                  <button type="button" class="seg-btn" data-cmin="15">15m</button>
-                  <button type="button" class="seg-btn" data-cmin="20">20m</button>
-                  <button type="button" class="seg-btn" data-cmin="30">30m</button>
-                  <button type="button" class="seg-btn" data-cmin="45">45m</button>
-                  <button type="button" class="seg-btn" data-cmin="60">60m</button>
+                  <button type="button" class="seg-btn" data-cmin="15">15 min</button>
+                  <button type="button" class="seg-btn" data-cmin="20">20 min</button>
+                  <button type="button" class="seg-btn" data-cmin="30">30 min</button>
+                  <button type="button" class="seg-btn" data-cmin="45">45 min</button>
+                  <button type="button" class="seg-btn" data-cmin="60">60 min</button>
                 </div>
               </div>
             </div>
@@ -428,7 +422,7 @@
               <div class="budget-block">
                 <div class="budget-head">
                   <label class="field-label" for="setup-budget-slider">Max budget</label>
-                  <span class="budget-val" id="setup-budget-val">4.5M DKK</span>
+                  <span class="budget-val" id="setup-budget-val">4.5M kr.</span>
                 </div>
                 <input type="range" id="setup-budget-slider" min="1" max="15" step="0.5" value="4.5" />
               </div>
@@ -458,7 +452,7 @@
               <span class="field-label">What should the map score?</span>
               <div class="setup-prio-chips" id="setup-prio-chips">
                 <button type="button" class="prio-chip" data-prio="schools" aria-pressed="true">Top schools</button>
-                <button type="button" class="prio-chip" data-prio="parks" aria-pressed="true">Parks &amp; green</button>
+                <button type="button" class="prio-chip" data-prio="parks" aria-pressed="true">Parks and green</button>
                 <button type="button" class="prio-chip" data-prio="hospital" aria-pressed="true">Near ER</button>
                 <button type="button" class="prio-chip" data-prio="safetyBuffer" aria-pressed="true">Safe buffer</button>
               </div>
@@ -474,7 +468,7 @@
           </div>
           <div class="setup-actions">
             <button type="button" class="setup-btn-ghost" id="setup-secondary-btn">Skip</button>
-            <button type="button" class="setup-btn-primary" id="setup-primary-btn">Continue →</button>
+            <button type="button" class="setup-btn-primary" id="setup-primary-btn">Continue</button>
           </div>
         </div>
       </div>
@@ -500,7 +494,7 @@
         </label>
         <div class="reset-actions">
           <button type="button" class="setup-btn-ghost" id="reset-cancel-btn">Cancel</button>
-          <button type="button" class="reset-btn-danger" id="reset-confirm-btn">Clear &amp; start fresh</button>
+          <button type="button" class="reset-btn-danger" id="reset-confirm-btn">Clear and start fresh</button>
         </div>
       </div>
     </div>

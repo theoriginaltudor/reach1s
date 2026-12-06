@@ -102,9 +102,9 @@ export const SEARCH_PROFILES: readonly SearchProfilePreset[] = [
   {
     id: "single",
     title: "Single",
-    tagline: "Close to work & budget first · Apartments & studios, skips schools",
-    shortBadge: "Single · Close to work",
-    hudSubtitle: "Commute Home Finder · Denmark",
+    tagline: "Close to work and within budget. Apartments and studios, no school search.",
+    shortBadge: "Single, close to work",
+    hudSubtitle: "For one person, close to work",
     anchorMode: "work",
     defaults: {
       commuteMode: "bike_transit",
@@ -123,9 +123,9 @@ export const SEARCH_PROFILES: readonly SearchProfilePreset[] = [
   {
     id: "partner",
     title: "With partner",
-    tagline: "Short commute, parks & 2+ rooms · Skips schools",
+    tagline: "Short commute, parks and 2+ rooms. No school search.",
     shortBadge: "With partner",
-    hudSubtitle: "Partner Home Finder · Denmark",
+    hudSubtitle: "For a couple",
     anchorMode: "work",
     defaults: {
       commuteMode: "bike_transit",
@@ -144,9 +144,9 @@ export const SEARCH_PROFILES: readonly SearchProfilePreset[] = [
   {
     id: "family",
     title: "With kids",
-    tagline: "Top schools ≤10m, playgrounds, ER & safe area · 3+ rooms",
+    tagline: "Top schools within 10 min, playgrounds, ER and a safe area. 3+ rooms.",
     shortBadge: "With kids",
-    hudSubtitle: "Family Home Finder · Denmark",
+    hudSubtitle: "For a family with kids",
     anchorMode: "work",
     defaults: {
       commuteMode: "car",
@@ -165,9 +165,9 @@ export const SEARCH_PROFILES: readonly SearchProfilePreset[] = [
   {
     id: "senior_couple",
     title: "Older couple",
-    tagline: "Fast ER access, parks & safe area · Calm daytime travel",
+    tagline: "Fast ER access, parks and a safe area. Calm daytime travel.",
     shortBadge: "Older couple",
-    hudSubtitle: "Senior Home Finder · Denmark",
+    hudSubtitle: "For an older couple",
     anchorMode: "area",
     defaults: {
       commuteMode: "car",
@@ -186,9 +186,9 @@ export const SEARCH_PROFILES: readonly SearchProfilePreset[] = [
   {
     id: "senior_solo",
     title: "Older living alone",
-    tagline: "Easy-care apartment, transit, fast ER & safe area",
+    tagline: "Easy-care apartment, transit, fast ER and a safe area.",
     shortBadge: "Older living alone",
-    hudSubtitle: "Senior Home Finder · Denmark",
+    hudSubtitle: "For someone older living alone",
     anchorMode: "area",
     defaults: {
       commuteMode: "transit",
@@ -288,15 +288,19 @@ export function createDefaultsForProfile(
   };
 }
 
+function joinWords(words: string[]): string {
+  if (words.length <= 1) return words.join("");
+  return `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}`;
+}
+
 function formatPriorityWords(priorities: LivabilityPriorities, senior: boolean): string {
-  const baseLabel = senior ? "Area travel" : "Commute";
-  const parts: string[] = [];
-  if (priorities.schools) parts.push("Schools");
-  if (priorities.parks) parts.push("Parks");
-  if (priorities.hospital) parts.push("ER");
-  if (priorities.safetyBuffer) parts.push("Safe area");
-  if (parts.length === 0) return `${baseLabel} & budget only`;
-  return `${baseLabel} + Budget + ${parts.join(", ")}`;
+  const words = [senior ? "travel to your area" : "commute", "budget"];
+  if (priorities.schools) words.push("schools");
+  if (priorities.parks) words.push("parks");
+  if (priorities.hospital) words.push("ER");
+  if (priorities.safetyBuffer) words.push("a safe area");
+  const only = words.length === 2 ? " only" : "";
+  return `${joinWords(words)}${only}`;
 }
 
 function describeSetupSummary(
@@ -308,16 +312,16 @@ function describeSetupSummary(
 ): string {
   const modeStr =
     prefs.commuteMode === "transit"
-      ? "Transit"
+      ? "transit"
       : prefs.commuteMode === "bike_transit"
-        ? "Bike + Train"
-        : "Car";
+        ? "bike and train"
+        : "car";
   const budgetM = (prefs.maxBudgetDkk / 1_000_000).toFixed(1).replace(/\.0$/, "");
   const typeStr =
-    prefs.homeType === "apartment" ? "Apartments" : prefs.homeType === "house" ? "Houses" : "All homes";
-  const roomStr = prefs.minRooms > 0 ? ` · ${prefs.minRooms}+ rooms` : "";
+    prefs.homeType === "apartment" ? "apartments" : prefs.homeType === "house" ? "houses" : "all homes";
+  const roomStr = prefs.minRooms > 0 ? ` with ${prefs.minRooms}+ rooms` : "";
   const prioStr = formatPriorityWords(prefs.priorities, isSeniorProfile(prefs.profile));
-  return `${prefix}: ${modeStr} ≤${prefs.maxCommuteMin}m · ≤${budgetM}M DKK · ${typeStr}${roomStr} · ${prioStr}`;
+  return `${prefix}: up to ${prefs.maxCommuteMin} min by ${modeStr}, up to ${budgetM}M kr., ${typeStr}${roomStr}. Scores ${prioStr}.`;
 }
 
 export function describeProfileDefaults(preset: SearchProfilePreset): string {
@@ -553,7 +557,7 @@ export class SetupModalController {
     this.budgetSlider.addEventListener("input", () => {
       const m = Number(this.budgetSlider.value);
       this.draft.maxBudgetDkk = Math.round(m * 1_000_000);
-      this.budgetValEl.textContent = `${m.toFixed(1)}M DKK`;
+      this.budgetValEl.textContent = `${m.toFixed(1)}M kr.`;
     });
 
     this.prioChipsEl.addEventListener("click", (ev) => {
@@ -717,11 +721,11 @@ export class SetupModalController {
     const senior = isSeniorProfile(this.draft.profile);
     this.locationLabelEl.textContent = senior ? "Preferred area or near family" : "Where do you work?";
     this.workInput.placeholder = senior
-      ? "Search Danish town or neighborhood…"
-      : "Search Danish city or workplace…";
+      ? "Search a Danish town or neighborhood"
+      : "Search a Danish city or workplace";
     this.workDotEl.textContent = senior ? "A" : "W";
     this.workDotEl.classList.toggle("area-pin", senior);
-    this.travelLabelEl.textContent = senior ? "Travel mode & max time" : "Commute mode & max time";
+    this.travelLabelEl.textContent = senior ? "Travel mode and max time" : "Commute mode and max time";
     this.workInput.value = formatHubDisplayName(this.draft.workName, senior);
     this.syncQuickCityHighlight();
 
@@ -730,7 +734,7 @@ export class SetupModalController {
     syncSegGroup(this.commuteMinGroupEl, "cmin", this.draft.maxCommuteMin);
     const budgetM = this.draft.maxBudgetDkk / 1_000_000;
     this.budgetSlider.value = budgetM.toFixed(1);
-    this.budgetValEl.textContent = `${budgetM.toFixed(1)}M DKK`;
+    this.budgetValEl.textContent = `${budgetM.toFixed(1)}M kr.`;
 
     syncSegGroup(this.homeTypeGroupEl, "htype", this.draft.homeType);
     syncSegGroup(this.roomsGroupEl, "rooms", this.draft.minRooms);
@@ -743,7 +747,7 @@ export class SetupModalController {
       btn.setAttribute("aria-pressed", String(active));
     });
 
-    this.scoreSummaryEl.textContent = `Scoring by: ${formatPriorityWords(this.draft.priorities, senior)}`;
+    this.scoreSummaryEl.textContent = `The map scores ${formatPriorityWords(this.draft.priorities, senior)}.`;
   }
 
   private setStep(nextStep: 1 | 2): void {
@@ -753,7 +757,7 @@ export class SetupModalController {
     this.workSuggestionsEl.hidden = true;
     this.bodyEl.scrollTop = 0;
 
-    this.stepBadgeEl.textContent = `${nextStep} / 2`;
+    this.stepBadgeEl.textContent = `Step ${nextStep} of 2`;
     this.prog1El.classList.add("active");
     this.prog2El.classList.toggle("active", nextStep === 2);
 
@@ -761,17 +765,17 @@ export class SetupModalController {
       this.titleEl.textContent = "Who is this home for?";
       this.subtitleEl.textContent = "Pick one to load sensible defaults. You can change anything later.";
       this.secondaryBtn.textContent = this.firstVisit ? "Skip" : "Cancel";
-      this.primaryBtn.textContent = "Continue →";
+      this.primaryBtn.textContent = "Continue";
       this.syncStep1Ui();
     } else {
       const senior = isSeniorProfile(this.draft.profile);
       this.titleEl.textContent = senior
-        ? "Preferred area & budget"
-        : "Where do you work & budget?";
+        ? "Your area and budget"
+        : "Your work and budget";
       this.subtitleEl.textContent = senior
-        ? "Set your preferred Danish area, travel comfort, and scoring priorities."
-        : "Confirm your workplace, travel limit, budget, and what matters most.";
-      this.secondaryBtn.textContent = "← Back";
+        ? "Set your preferred area, how far you will travel, and what the map should score."
+        : "Set your workplace, how long you will commute, your budget, and what the map should score.";
+      this.secondaryBtn.textContent = "Back";
       this.primaryBtn.textContent = this.firstVisit ? "Show homes" : "Apply settings";
       this.syncStep2Ui();
     }

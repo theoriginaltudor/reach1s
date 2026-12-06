@@ -45,8 +45,8 @@ export function initWorkSearch(opts: WorkSearchOptions): void {
       const note = document.createElement("div");
       note.className = "work-sug-empty";
       note.textContent = senior
-        ? "Not in the quick list. Drag the purple A pin, or tap the map, to set your area there."
-        : "Not in the quick list. Drag the purple W pin, or tap the map, to set work there.";
+        ? "Not in the quick list. Drag the red A pin, or tap the map, to set your area there."
+        : "Not in the quick list. Drag the red W pin, or tap the map, to set work there.";
       suggestionsEl.appendChild(note);
       suggestionsEl.hidden = false;
       return;

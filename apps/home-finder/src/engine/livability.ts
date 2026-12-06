@@ -398,35 +398,22 @@ function scoreIncome(medDisp: number): number {
   return Math.max(0.1, Math.min(1.0, (medDisp - 245_000) / 205_000));
 }
 
+/**
+ * Single-hue sequential scale (colour-blind safe): a faint slate wash for weak
+ * scores, deepening to meadow green for strong ones. Alpha rises with score, so
+ * weak areas recede into the basemap instead of shouting.
+ */
+const SCORE_LOW_RGB = [154, 168, 173] as const; // #9AA8AD slate
+const SCORE_HIGH_RGB = [31, 122, 77] as const; // #1F7A4D meadow
+
 function scoreToRgba(s: number, edgeFade: number): [number, number, number, number] {
   const c = Math.max(0, Math.min(1, s));
-  let r: number;
-  let g: number;
-  let b: number;
-
-  if (c < 0.28) {
-    const t = c / 0.28;
-    r = 220 + (239 - 220) * t;
-    g = 38 + (68 - 38) * t;
-    b = 38 + (68 - 38) * t;
-  } else if (c < 0.52) {
-    const t = (c - 0.28) / 0.24;
-    r = 239 + (245 - 239) * t;
-    g = 68 + (158 - 68) * t;
-    b = 68 + (11 - 68) * t;
-  } else if (c < 0.72) {
-    const t = (c - 0.52) / 0.20;
-    r = 245 + (132 - 245) * t;
-    g = 158 + (204 - 158) * t;
-    b = 11 + (22 - 11) * t;
-  } else {
-    const t = (c - 0.72) / 0.28;
-    r = 132 + (16 - 132) * t;
-    g = 204 + (185 - 204) * t;
-    b = 22 + (129 - 22) * t;
-  }
-
-  const baseAlpha = c >= 0.72 ? 154 : c <= 0.28 ? 150 : 120;
+  // Ease the hue in so the middle stays a light sage and only good areas go deep.
+  const t = c * c * (3 - 2 * c);
+  const r = SCORE_LOW_RGB[0] + (SCORE_HIGH_RGB[0] - SCORE_LOW_RGB[0]) * t;
+  const g = SCORE_LOW_RGB[1] + (SCORE_HIGH_RGB[1] - SCORE_LOW_RGB[1]) * t;
+  const b = SCORE_LOW_RGB[2] + (SCORE_HIGH_RGB[2] - SCORE_LOW_RGB[2]) * t;
+  const baseAlpha = 46 + 190 * Math.pow(c, 1.3);
   const a = Math.round(baseAlpha * edgeFade);
   return [Math.round(r), Math.round(g), Math.round(b), a];
 }

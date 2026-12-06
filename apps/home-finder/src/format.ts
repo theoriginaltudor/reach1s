@@ -17,6 +17,29 @@ export function fmtDkk(dkk: number): string {
   return `${Math.round(dkk / 1000)}k`;
 }
 
+/** Danish digit grouping with dots, e.g. `16.258`. */
+export function fmtThousands(n: number): string {
+  return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+}
+
+/** Full Danish cash price: dot thousands separators and "kr.", e.g. `3.445.000 kr.` */
+export function fmtKr(dkk: number): string {
+  return `${fmtThousands(dkk)} kr.`;
+}
+
+/**
+ * HTML for a number set in tabular figures: the font's tabular period and comma are
+ * figure-wide, so separators get a proportional span to keep `3.445.000` tight.
+ */
+export function tabularHtml(s: string): string {
+  return s.replace(/[.,]/g, (c) => `<span class="sep">${c}</span>`);
+}
+
+/** Short price for compact places, e.g. `4.5M kr.` */
+export function fmtKrShort(dkk: number): string {
+  return `${fmtDkk(dkk)} kr.`;
+}
+
 export function fmtCount(n: number): string {
   return n.toLocaleString();
 }

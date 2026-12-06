@@ -1,7 +1,7 @@
 import type { HomeFinderMode } from "../map-view.ts";
 
 export interface LegendOptions {
-  /** Low end of the area shading: "Avoid" when the watch-list buffer is on, else "Slow". */
+  /** Low end of the area shading. */
   lowLabel: string;
   highLabel: string;
   showHomes: boolean;
@@ -9,9 +9,9 @@ export interface LegendOptions {
 
 /**
  * The legend mirrors what the map draws:
- * - Home Finder: area shading from red (poor) to green (great), plus home dots colored
+ * - Home Finder: area shading from a faint slate wash (weaker) to deep meadow (stronger), plus home dots colored
  *   by fit tier (great / good / mixed), matching `spot-houses-dots` and the fit pills.
- * - Schools: school dots by national rank band, and the cyan reach zone around Home.
+ * - Schools: school dots by national rank band, and the ink reach zone around Home.
  */
 export function renderLegend(el: HTMLElement, mode: HomeFinderMode, opts: LegendOptions): void {
   if (mode === "spot") {

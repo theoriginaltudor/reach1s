@@ -18,7 +18,7 @@ export function renderSchoolList(
   if (reachable.length === 0) {
     const empty = document.createElement("div");
     empty.className = "list-empty";
-    empty.textContent = `No matching schools within ${opts.maxMin} min by ${opts.modeWord} of the cyan Home pin.`;
+    empty.textContent = `No matching schools within ${opts.maxMin} min by ${opts.modeWord} of the Home pin.`;
     listEl.appendChild(empty);
     return;
   }
@@ -37,11 +37,11 @@ export function renderSchoolList(
           <span class="school-name">${escapeHtml(s.n)}</span>
           <span class="school-kind ${s.t === 0 ? "pub" : "priv"}">${s.t === 0 ? "Public" : "Private"}</span>
         </span>
-        <span class="school-meta">Value-add ${ueStr} · ${escapeHtml(s.k)}</span>
+        <span class="school-meta"><span>Value-add ${ueStr}</span><span>${escapeHtml(s.k)}</span></span>
       </span>
       <span class="school-scores">
         <span class="school-gpa">${s.g.toFixed(1)}</span>
-        <span class="school-time">${item.travelMin.toFixed(0)}m ${opts.modeWord}</span>
+        <span class="school-time"><b class="num">${item.travelMin.toFixed(0)} min</b> ${opts.modeWord}</span>
       </span>
     `;
     btn.addEventListener("click", () => opts.onOpen(s, item.travelMin));

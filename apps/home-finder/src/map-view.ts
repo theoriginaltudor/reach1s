@@ -37,6 +37,15 @@ const TRANSPARENT_1PX =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
 const EMPTY_FC: GeoJSON.FeatureCollection = { type: "FeatureCollection", features: [] };
 const INTERACTIVE_DOT_LAYERS = ["schools-dots", "spot-houses-dots", "spot-avoid-dots"] as const;
+/** Petrol ink, the UI's text colour; used for fine linework on the map. */
+const INK = "#14303A";
+/** Home dot radius by zoom; the ink outline layer draws just outside it. */
+const HOUSE_DOT_RADIUS: [number, number][] = [
+  [7, 3.6],
+  [10, 5.8],
+  [13, 7.8],
+];
+const HOUSE_DOT_STROKE = 1.6;
 
 type RasterImageUpdate = {
   url: string;
@@ -176,8 +185,8 @@ export class HomeFinderMapView {
         source: "schools-zones",
         layout: { visibility: "none" },
         paint: {
-          "fill-color": ["case", ["<=", ["get", "thresholdMin"], 5.5], "#eab308", "#f59e0b"],
-          "fill-opacity": ["case", ["<=", ["get", "thresholdMin"], 5.5], 0.24, 0.16],
+          "fill-color": cssToken("--band-2", "#4C86C6"),
+          "fill-opacity": ["case", ["<=", ["get", "thresholdMin"], 5.5], 0.2, 0.11],
         },
       },
       firstSymbolId,
@@ -188,7 +197,7 @@ export class HomeFinderMapView {
         type: "line",
         source: "schools-zones",
         layout: { visibility: "none" },
-        paint: { "line-color": "#d97706", "line-width": 1.4, "line-opacity": 0.72 },
+        paint: { "line-color": cssToken("--band-3", "#1D4E89"), "line-width": 1, "line-opacity": 0.5 },
       },
       firstSymbolId,
     );
@@ -200,7 +209,7 @@ export class HomeFinderMapView {
         type: "fill",
         source: "schools-home",
         layout: { visibility: "none" },
-        paint: { "fill-color": "#06b6d4", "fill-opacity": 0.14 },
+        paint: { "fill-color": INK, "fill-opacity": 0.07 },
       },
       firstSymbolId,
     );
@@ -210,7 +219,7 @@ export class HomeFinderMapView {
         type: "line",
         source: "schools-home",
         layout: { visibility: "none" },
-        paint: { "line-color": "#0891b2", "line-width": 2.4, "line-opacity": 0.95 },
+        paint: { "line-color": INK, "line-width": 2, "line-opacity": 0.9 },
       },
       firstSymbolId,
     );
@@ -233,14 +242,14 @@ export class HomeFinderMapView {
         "circle-color": [
           "match",
           ["get", "band"],
-          3, cssToken("--band-3", "#facc15"),
-          2, cssToken("--band-2", "#34d399"),
-          1, cssToken("--band-1", "#60a5fa"),
-          "#94a3b8",
+          3, cssToken("--band-3", "#1D4E89"),
+          2, cssToken("--band-2", "#4C86C6"),
+          1, cssToken("--band-1", "#A9C6E8"),
+          "#9AA8AD",
         ],
-        "circle-stroke-color": ["case", ["==", ["get", "q"], 1], "#0f172a", "#ffffff"],
-        "circle-stroke-width": ["case", ["==", ["get", "q"], 1], 2.0, 1.0],
-        "circle-opacity": ["case", ["==", ["get", "q"], 1], 0.98, 0.58],
+        "circle-stroke-color": ["case", ["==", ["get", "q"], 1], INK, "#ffffff"],
+        "circle-stroke-width": ["case", ["==", ["get", "q"], 1], 1.6, 1.0],
+        "circle-opacity": ["case", ["==", ["get", "q"], 1], 1, 0.62],
       },
     });
 
@@ -256,13 +265,13 @@ export class HomeFinderMapView {
             "interpolate",
             ["linear"],
             ["get", "medDisp"],
-            255000, "#e2e8f0",
-            300000, "#93c5fd",
-            350000, "#3b82f6",
-            410000, "#6366f1",
-            480000, "#7c3aed",
+            255000, "#E3EAE8",
+            300000, "#B6C8C9",
+            350000, "#7E9DA3",
+            410000, "#45707A",
+            480000, INK,
           ],
-          "fill-opacity": 0.38,
+          "fill-opacity": 0.4,
         },
       },
       firstSymbolId,
@@ -273,7 +282,7 @@ export class HomeFinderMapView {
         type: "line",
         source: "spot-income",
         layout: { visibility: "none" },
-        paint: { "line-color": "#475569", "line-width": 0.9, "line-opacity": 0.5 },
+        paint: { "line-color": "#52666C", "line-width": 0.8, "line-opacity": 0.5 },
       },
       firstSymbolId,
     );
@@ -295,7 +304,7 @@ export class HomeFinderMapView {
         source: "spot-spread",
         layout: { visibility: "visible" },
         paint: {
-          "raster-opacity": 0.58,
+          "raster-opacity": 0.8,
           "raster-resampling": "linear",
           "raster-fade-duration": 0,
         },
@@ -311,9 +320,9 @@ export class HomeFinderMapView {
         source: "spot-rings",
         layout: { visibility: "visible" },
         paint: {
-          "line-color": "#0f172a",
-          "line-width": 1.1,
-          "line-opacity": 0.34,
+          "line-color": INK,
+          "line-width": 1,
+          "line-opacity": 0.4,
           "line-dasharray": [3, 2],
         },
       },
@@ -331,11 +340,11 @@ export class HomeFinderMapView {
           "fill-color": [
             "match",
             ["get", "cat"],
-            "parallelsamfund", "#dc2626",
-            "udsat", "#ef4444",
-            "#f97316",
+            "parallelsamfund", "#6B3A16",
+            "udsat", "#8A5A12",
+            "#C98F2E",
           ],
-          "fill-opacity": 0.13,
+          "fill-opacity": 0.12,
         },
       },
       firstSymbolId,
@@ -350,11 +359,11 @@ export class HomeFinderMapView {
           "line-color": [
             "match",
             ["get", "cat"],
-            "parallelsamfund", "#dc2626",
-            "udsat", "#ef4444",
-            "#ea580c",
+            "parallelsamfund", "#6B3A16",
+            "udsat", "#8A5A12",
+            "#B7791F",
           ],
-          "line-width": 1.5,
+          "line-width": 1.2,
           "line-dasharray": [2, 2],
           "line-opacity": 0.78,
         },
@@ -373,33 +382,51 @@ export class HomeFinderMapView {
         "circle-color": [
           "match",
           ["get", "cat"],
-          "parallelsamfund", "#b91c1c",
-          "udsat", "#dc2626",
-          "#ea580c",
+          "parallelsamfund", "#6B3A16",
+          "udsat", "#8A5A12",
+          "#B7791F",
         ],
         "circle-stroke-color": "#ffffff",
         "circle-stroke-width": 1.5,
       },
     });
 
+    // Home dots: tier fill, a white stroke, and a thin ink outline drawn by a slightly
+    // larger circle underneath, so light tiers still read on the green score surface.
     this.map.addSource("spot-houses", { type: "geojson", data: EMPTY_FC });
+    this.map.addLayer({
+      id: "spot-houses-outline",
+      type: "circle",
+      source: "spot-houses",
+      layout: { visibility: "visible" },
+      paint: {
+        "circle-radius": [
+          "interpolate",
+          ["linear"],
+          ["zoom"],
+          ...HOUSE_DOT_RADIUS.flatMap(([z, r]) => [z, r + HOUSE_DOT_STROKE + 0.9]),
+        ],
+        "circle-color": INK,
+        "circle-opacity": 0.75,
+      },
+    });
     this.map.addLayer({
       id: "spot-houses-dots",
       type: "circle",
       source: "spot-houses",
       layout: { visibility: "visible" },
       paint: {
-        "circle-radius": ["interpolate", ["linear"], ["zoom"], 7, 3.6, 10, 5.8, 13, 7.8],
+        "circle-radius": ["interpolate", ["linear"], ["zoom"], ...HOUSE_DOT_RADIUS.flat()],
         "circle-color": [
           "step",
           ["get", "score"],
-          cssToken("--fit-mixed", "#f59e0b"),
-          FIT_GOOD_MIN, cssToken("--fit-good", "#84cc16"),
-          FIT_GREAT_MIN, cssToken("--fit-great", "#10b981"),
+          cssToken("--fit-mixed", "#C98F2E"),
+          FIT_GOOD_MIN, cssToken("--fit-good", "#86B07A"),
+          FIT_GREAT_MIN, cssToken("--fit-great", "#1F7A4D"),
         ],
         "circle-stroke-color": "#ffffff",
-        "circle-stroke-width": 1.8,
-        "circle-opacity": 0.96,
+        "circle-stroke-width": HOUSE_DOT_STROKE,
+        "circle-opacity": 1,
       },
     });
 
@@ -536,6 +563,7 @@ export class HomeFinderMapView {
       ["spot-avoid-fill", isSpot && vis.showAvoid],
       ["spot-avoid-outline", isSpot && vis.showAvoid],
       ["spot-avoid-dots", isSpot && vis.showAvoid],
+      ["spot-houses-outline", isSpot && vis.showHouses],
       ["spot-houses-dots", isSpot && vis.showHouses],
     ];
     for (const [id, visible] of layerStates) {
@@ -562,13 +590,66 @@ export class HomeFinderMapView {
 
   showPopup(lon: number, lat: number, content: string | HTMLElement, offset = 12): void {
     this.closePopup();
-    const popup = new maplibregl.Popup({ className: "school-popup", offset, closeOnClick: true }).setLngLat([
-      lon,
-      lat,
-    ]);
+    // On phones the popup always hangs above its point, so fitPopupInView can place it
+    // between the top bar and the sheet without the anchor flipping mid-pan.
+    const popup = new maplibregl.Popup({
+      className: "school-popup",
+      offset,
+      closeOnClick: true,
+      maxWidth: "none",
+      ...(isMobileViewport() ? { anchor: "bottom" as const } : {}),
+    }).setLngLat([lon, lat]);
     if (typeof content === "string") popup.setHTML(content);
     else popup.setDOMContent(content);
     this.activePopup = popup.addTo(this.map);
+    this.fitPopupInView(popup, offset);
+  }
+
+  /** Screen area not covered by the phone top bar and sheet, or the desktop panel. */
+  private clearArea(): { top: number; bottom: number; left: number; right: number } {
+    const gap = 10;
+    const area = { top: gap, bottom: window.innerHeight - gap, left: gap, right: window.innerWidth - gap };
+    const hud = document.getElementById("hud")?.getBoundingClientRect();
+    if (isMobileViewport()) {
+      const bar = document.getElementById("mobile-bar")?.getBoundingClientRect();
+      if (bar) area.top = bar.bottom + gap;
+      // The legend sits under the bar; keep popups clear of it too.
+      const legend = document.getElementById("map-legend-pill");
+      if (legend && legend.getClientRects().length > 0) area.top = Math.max(area.top, legend.getBoundingClientRect().bottom + gap);
+      if (hud) area.bottom = hud.top - gap;
+    } else if (hud) {
+      area.left = hud.right + gap;
+    }
+    return area;
+  }
+
+  /**
+   * Once the camera settles, caps the popup's height to the clear area (phones) and
+   * pans just enough that the whole popup sits inside it.
+   */
+  private fitPopupInView(popup: maplibregl.Popup, offset: number): void {
+    const run = () => {
+      if (this.activePopup !== popup) return;
+      const el = popup.getElement();
+      if (!el) return;
+      const area = this.clearArea();
+      const content = el.querySelector<HTMLElement>(".maplibregl-popup-content");
+      if (content && isMobileViewport()) {
+        content.style.maxHeight = `${Math.max(180, area.bottom - area.top - offset - 12)}px`;
+      }
+      const r = el.getBoundingClientRect();
+      let dx = 0;
+      let dy = 0;
+      if (r.top < area.top) dy = r.top - area.top;
+      else if (r.bottom > area.bottom) dy = Math.min(r.bottom - area.bottom, r.top - area.top);
+      if (r.left < area.left) dx = r.left - area.left;
+      else if (r.right > area.right) dx = Math.min(r.right - area.right, r.left - area.left);
+      if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return;
+      const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      this.map.panBy([dx, dy], { duration: reduce ? 0 : 240 });
+    };
+    if (this.map.isMoving()) this.map.once("moveend", () => requestAnimationFrame(run));
+    else requestAnimationFrame(() => requestAnimationFrame(run));
   }
 
   closePopup(): void {
@@ -594,7 +675,7 @@ export class HomeFinderMapView {
     const popupTop = roomForPopup ? Math.min(360, Math.round(window.innerHeight * 0.4)) : 0;
     const padding = mobile
       ? { top: 64 + popupTop, bottom: 140, left: 16, right: 16 }
-      : { top: 24 + (roomForPopup ? 200 : 0), bottom: 24, left: 372, right: 24 };
+      : { top: 24 + (roomForPopup ? 200 : 0), bottom: 24, left: 416, right: 24 };
     this.map.easeTo({
       center: [lon, lat],
       zoom: keepHigherZoom ? Math.max(this.map.getZoom(), zoom) : zoom,

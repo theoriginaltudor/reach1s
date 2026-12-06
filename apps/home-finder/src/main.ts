@@ -23,7 +23,7 @@ import type { CommuteMode } from "./engine/transit.ts";
 import {
   commuteModeWord,
   fmtCount,
-  fmtDkk,
+  fmtKrShort,
   makeCircleRing,
   nearestDanishPlace,
 } from "./format.ts";
@@ -86,7 +86,7 @@ const SCHOOL_AREAS = [
   { name: "Odense", lat: 55.398, lon: 10.388, zoom: 12.0 },
 ];
 
-const SCHOOLS_SUBTITLE = "Schools Explorer · 1,228 official schools";
+const SCHOOLS_SUBTITLE = "Schools Explorer, 1,228 ranked schools";
 const MODE_TITLES: Record<HomeFinderMode, string> = {
   spot: "Home Finder",
   schools: "Schools",
@@ -94,7 +94,7 @@ const MODE_TITLES: Record<HomeFinderMode, string> = {
 const PAGE_SIZE = 35;
 
 const TRAFFIC_SUMMARY_LABELS: Record<TrafficProfileId, string> = {
-  "morning-peak": "08:00 rush",
+  "morning-peak": "8:00 rush",
   midday: "midday",
   "evening-peak": "16:30 rush",
   evening: "evening",
@@ -531,10 +531,10 @@ function syncCustomizeSummary(): void {
   if (prios.schools) {
     extraParts.push(
       isSteiner
-        ? `Rudolf Steiner (${spotQuery.schoolMode === "walk" ? "10m walk" : "10m bike"})`
+        ? `Rudolf Steiner school within 10 min ${spotQuery.schoolMode === "walk" ? "walk" : "bike"}`
         : spotQuery.schoolMode === "walk"
-          ? "Walk 10m school"
-          : "Bike 10m school",
+          ? "walk 10 min to school"
+          : "bike 10 min to school",
     );
   } else {
     if (prios.hospital) extraParts.push("ER");
@@ -542,9 +542,9 @@ function syncCustomizeSummary(): void {
     if (prios.safetyBuffer && !prios.hospital && !prios.parks) extraParts.push("Safe area");
     if (!prios.hospital && !prios.parks && !prios.safetyBuffer) extraParts.push("Budget");
   }
-  spotActiveSummaryEl.textContent = [`${spotQuery.maxCommuteMin}m ${modeOrTraffic}`, ...extraParts, roomLbl]
+  spotActiveSummaryEl.textContent = [`${spotQuery.maxCommuteMin} min ${modeOrTraffic}`, ...extraParts, roomLbl]
     .filter(Boolean)
-    .join(" · ");
+    .join(", ");
   syncQueryChips();
 }
 
@@ -570,7 +570,7 @@ function syncUiFromState(): void {
   const familyFit = isEffectiveFamily();
   const preset = getProfilePreset(activeProfile);
   spotSubtitle =
-    activeProfile === "family" && !prios.schools ? "Home Finder · Denmark" : preset.hudSubtitle;
+    activeProfile === "family" && !prios.schools ? "For a family" : preset.hudSubtitle;
   syncModeChrome();
 
   toolsSpotSubEl.textContent = familyFit
@@ -580,13 +580,13 @@ function syncUiFromState(): void {
       : "Commute, budget & priorities";
 
   spotProfileBadgeEl.textContent = customized
-    ? `${activeProfile === "single" ? "Single" : preset.shortBadge} · custom`
+    ? `${activeProfile === "single" ? "Single" : preset.shortBadge}, edited`
     : preset.shortBadge;
 
   workSearchLabelEl.textContent = senior ? "Preferred area or near family" : "Where do you work?";
   workSearchInput.placeholder = senior
-    ? "Search town or drag purple A pin…"
-    : "Search city or drag purple W pin…";
+    ? "Search a town, or drag the red A pin"
+    : "Search a city, or drag the red W pin";
   workDotIconEl.textContent = senior ? "A" : "W";
   workDotIconEl.classList.toggle("area-pin", senior);
   mapView.setSpotPinMode(senior ? "area" : "work");
@@ -601,8 +601,8 @@ function syncUiFromState(): void {
   syncSortLabel();
 
   spotTapTipEl.innerHTML = senior
-    ? "Tap the map to check any neighborhood, or drag the purple <strong>A</strong> pin to move your preferred area."
-    : "Tap the map to check any neighborhood, or drag the purple <strong>W</strong> pin to move work.";
+    ? "Tap the map to check any neighborhood. Drag the red <strong>A</strong> pin to move your preferred area."
+    : "Tap the map to check any neighborhood. Drag the red <strong>W</strong> pin to move work.";
 
   syncSegGroup(spotCommuteModeGroupEl, "cmode", spotQuery.commuteMode ?? "car");
   syncSegGroup(spotHomeTypeGroupEl, "htype", spotQuery.homeType);
@@ -622,7 +622,7 @@ function syncUiFromState(): void {
 
   const budgetM = spotQuery.maxBudgetDkk / 1_000_000;
   spotBudgetSlider.value = budgetM.toFixed(1);
-  spotBudgetValEl.textContent = `${budgetM.toFixed(1)}M DKK`;
+  spotBudgetValEl.textContent = `${budgetM.toFixed(1)}M kr.`;
 
   spotSteinerToggle.checked = Boolean(spotQuery.steinerOnly);
   spotTogglePrev.checked = spotQuery.includePrevention;
@@ -782,7 +782,7 @@ const mapView = new HomeFinderMapView(
       probePill.hidden = false;
       const medK = Math.round(props.medDisp / 1000);
       const wageK = Math.round(props.avgWage / 1000);
-      probeText.textContent = `${props.name}: typical household income ${medK}k DKK/yr · avg salary ${wageK}k`;
+      probeText.textContent = `${props.name}: typical household income ${medK}k kr. a year, average salary ${wageK}k`;
     },
   },
   {
@@ -798,8 +798,8 @@ function syncMapModeVisibility(): void {
     showAvoid: spotShowAvoid,
   });
   renderLegend(mapLegendEl, appMode, {
-    lowLabel: activePriorities().safetyBuffer ? "Avoid" : "Poor",
-    highLabel: "Ideal",
+    lowLabel: "Weaker",
+    highLabel: "Stronger fit",
     showHomes: spotShowHouses,
   });
 }
@@ -939,7 +939,7 @@ function renderSpotHouses(
   const prios = activePriorities();
   const senior = isSeniorProfile(activeProfile);
   const pool = showSavedOnly ? houses.filter((x) => savedHouseIds.has(x.house.id)) : houses;
-  const budgetLbl = `${fmtDkk(spotQuery.maxBudgetDkk)} DKK`;
+  const budgetLbl = fmtKrShort(spotQuery.maxBudgetDkk);
 
   const copy = describeResults({
     showSavedOnly,
@@ -1013,7 +1013,7 @@ function requestSchoolHome(lat: number, lon: number, moveMarker = true): void {
 function renderReachableSchools(reachable: ReachableSchool[], qualifyingCount: number): void {
   const modeWord = schoolTravelMode === "walk" ? "walk" : "bike";
   schoolHomeTitleEl.textContent = `Reachable in ${schoolMaxMin} min by ${modeWord}`;
-  schoolHomeBadgeEl.textContent = `${reachable.length} found · ${qualifyingCount} top`;
+  schoolHomeBadgeEl.textContent = `${reachable.length} found, ${qualifyingCount} top`;
   if (appMode === "schools") {
     mobileLatencyEl.textContent = `${qualifyingCount} top`;
     sheetSummaryEl.textContent = `${qualifyingCount} top ${qualifyingCount === 1 ? "school" : "schools"} within ${schoolMaxMin} min by ${modeWord}`;
@@ -1125,7 +1125,7 @@ worker.onmessage = (event: MessageEvent<WorkerResponse>) => {
     mapView.setGeoJson("schools-points", res.schoolsGeojson);
     syncMapModeVisibility();
     const modeWord = msg.travelMode === "walk" ? "walk" : "bike";
-    schoolZoneSummaryEl.textContent = `${res.qualifyingCount.toLocaleString()} highlighted schools · ${Math.round(msg.maxTimeSec / 60)} min ${modeWord} zones`;
+    schoolZoneSummaryEl.textContent = `${res.qualifyingCount.toLocaleString()} highlighted schools, shaded by ${Math.round(msg.maxTimeSec / 60)} min ${modeWord} zones`;
     return;
   }
 
@@ -1346,7 +1346,7 @@ bindSegmentedControl(spotAvoidGroupEl, "akm", (v) => {
 spotBudgetSlider.addEventListener("input", () => {
   const m = Number(spotBudgetSlider.value);
   spotQuery.maxBudgetDkk = Math.round(m * 1_000_000);
-  spotBudgetValEl.textContent = `${m.toFixed(1)}M DKK`;
+  spotBudgetValEl.textContent = `${m.toFixed(1)}M kr.`;
   requestSpotSpread(spotQuery.workLat, spotQuery.workLon, false);
   schedulePersistAppState(150, true);
 });

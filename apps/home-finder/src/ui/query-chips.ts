@@ -1,6 +1,6 @@
 import type { HomeTypeFilter } from "../engine/livability.ts";
 import type { CommuteMode } from "../engine/transit.ts";
-import { commuteModeTitle, escapeHtml, fmtDkk } from "../format.ts";
+import { commuteModeTitle, escapeHtml, fmtKrShort } from "../format.ts";
 
 /** Which part of the search controls a chip opens. */
 export type QueryChipTarget = "work" | "mode" | "budget" | "type" | "edit";
@@ -24,7 +24,7 @@ const HOME_TYPE_LABELS: Record<HomeTypeFilter, string> = {
 
 /** Compact, scrollable summary of the current search. Each chip opens its control. */
 export function renderQueryChips(el: HTMLElement, s: QueryChipState, editing: boolean): void {
-  const rooms = s.minRooms > 0 ? ` · ${s.minRooms}+ rooms` : "";
+  const rooms = s.minRooms > 0 ? `, ${s.minRooms}+ rooms` : "";
   const chips: [QueryChipTarget, string, string][] = [
     [
       "work",
@@ -33,17 +33,17 @@ export function renderQueryChips(el: HTMLElement, s: QueryChipState, editing: bo
     ],
     [
       "mode",
-      `<span>${commuteModeTitle(s.commuteMode)} ≤ <span class="num">${s.maxCommuteMin}m</span></span>`,
+      `<span>${commuteModeTitle(s.commuteMode)}, <span class="num">${s.maxCommuteMin} min</span></span>`,
       `${commuteModeTitle(s.commuteMode)}, up to ${s.maxCommuteMin} minutes`,
     ],
     [
       "budget",
-      `<span>≤ <span class="num">${fmtDkk(s.maxBudgetDkk)}</span></span>`,
-      `Budget up to ${fmtDkk(s.maxBudgetDkk)} DKK`,
+      `<span>Up to ${fmtKrShort(s.maxBudgetDkk)}</span>`,
+      `Budget up to ${fmtKrShort(s.maxBudgetDkk)}`,
     ],
     [
       "type",
-      `<span>${HOME_TYPE_LABELS[s.homeType]}${rooms}${s.steinerOnly ? " · Steiner" : ""}</span>`,
+      `<span>${HOME_TYPE_LABELS[s.homeType]}${rooms}${s.steinerOnly ? ", Steiner" : ""}</span>`,
       `${HOME_TYPE_LABELS[s.homeType]}${rooms}${s.steinerOnly ? ", Steiner schools only" : ""}`,
     ],
   ];
