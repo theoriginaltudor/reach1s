@@ -3,7 +3,7 @@ type: object
 cluster: home-finder
 universe: live
 status: verified
-verified: 2026-12-06 @ 75c213a
+verified: 2026-12-06 @ 5db924d
 entity: apps/home-finder/src/format.ts
 description: Great / Good / Mixed thresholds (75 / 58) and their colours, defined in three places that must agree
 ---
@@ -22,7 +22,7 @@ Three homes for one fact, which must change together:
 
 1. Engine label: `fitLabelForScore` in `apps/home-finder/src/engine/livability.ts:374` (hardcoded 75 / 58).
 2. UI tier: `FIT_GREAT_MIN`, `FIT_GOOD_MIN`, `fitTier()` in `apps/home-finder/src/format.ts:6`.
-3. Colours: `--fit-great`, `--fit-good`, `--fit-mixed` tokens in `apps/home-finder/src/style.css:49`, read into MapLibre paint by `cssToken()` in `apps/home-finder/src/map-view.ts:52` (dot paint at `apps/home-finder/src/map-view.ts:396`).
+3. Colours: `--fit-great`, `--fit-good`, `--fit-mixed` tokens in `apps/home-finder/src/style.css:33` (Great #1F7A4D meadow, Good #86B07A, Mixed #C98F2E ochre), read into MapLibre paint by `cssToken()` in `apps/home-finder/src/map-view.ts:60` (dot paint at `apps/home-finder/src/map-view.ts:423`). The fallback hex values in `cssToken()` calls must match the tokens.
 
 ## Connected to
 
@@ -32,7 +32,7 @@ Three homes for one fact, which must change together:
 ## If you change this
 
 - **Hits:** all three places above in the same change, plus the legend (`apps/home-finder/src/ui/legend.ts`).
-- **Does not hit:** the score raster colours, which `scoreToRgba` in `livability.ts` paints separately.
+- **Does not hit:** the score raster colours, which `scoreToRgba` (`apps/home-finder/src/engine/livability.ts:409`) paints separately as a single-hue slate-to-meadow scale.
 
 ## Surfaces
 

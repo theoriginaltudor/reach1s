@@ -3,7 +3,7 @@ type: object
 cluster: home-finder
 universe: live
 status: verified
-verified: 2026-12-06 @ 75c213a
+verified: 2026-12-06 @ 5db924d
 entity: apps/home-finder/src/worker.ts
 description: The typed message contract between main.ts and the Home Finder web worker (init, schools-*, livability-*)
 ---

@@ -1,7 +1,7 @@
 ---
 type: process
 status: verified
-verified: 2026-12-06 @ 75c213a
+verified: 2026-12-06 @ 5db924d
 description: How data/ reaches the browser, served at /data in dev and copied into dist/data when staging
 consumes: [../objects/formats/rch1-road-graph.md, ../objects/formats/node-keyed-datasets.md]
 produces: []

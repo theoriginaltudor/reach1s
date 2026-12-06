@@ -1,7 +1,7 @@
 ---
 type: process
 status: verified
-verified: 2026-12-06 @ 75c213a
+verified: 2026-12-06 @ 5db924d
 description: From a pin drag or filter change to a repainted map and home list
 consumes: [../objects/home-finder/livability-engine.md, ../objects/home-finder/worker-protocol.md]
 produces: [../objects/home-finder/ui-shell.md]
@@ -23,9 +23,9 @@ Pin drags fire continuously. The `PinGate` allows one request in flight and keep
 
 1. A control or drag calls `requestSpotSpread` (or `setWorkLocation` for place changes). `apps/home-finder/src/main.ts:866`, `apps/home-finder/src/main.ts:836`
 2. `spotGate` posts `livability-spread` with `savedIds`. `apps/home-finder/src/main.ts:678`
-3. The worker passes the car edge costs for the chosen traffic profile to the engine. The engine routes transit and bike + train itself through `TransitEngine`. `apps/home-finder/src/worker.ts:292`, `apps/home-finder/src/engine/livability.ts:647`
+3. The worker passes the car edge costs for the chosen traffic profile to the engine. The engine routes transit and bike + train itself through `TransitEngine`. `apps/home-finder/src/worker.ts:292`, `apps/home-finder/src/engine/livability.ts:634`
 4. `worker.onmessage` paints the raster, rings and dots, then calls the list render with counts and `relaxedNote`. `apps/home-finder/src/main.ts:1072`
-5. `describeResults` chooses the count copy and `renderHomeList` draws the rows. `apps/home-finder/src/ui/home-list.ts:43`, `apps/home-finder/src/ui/home-list.ts:198`
+5. `describeResults` chooses the count copy and `renderHomeList` draws the rows. `apps/home-finder/src/ui/home-list.ts:45`, `apps/home-finder/src/ui/home-list.ts:207`
 6. `spotGate.finish` sends any queued pin position.
 
 ## If you change this

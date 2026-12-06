@@ -3,7 +3,7 @@ type: object
 cluster: formats
 universe: live
 status: verified
-verified: 2026-12-06 @ 75c213a
+verified: 2026-12-06 @ 5db924d
 entity: tools/osm2green.cpp
 description: denmark-green.bin, per-node walking distance to the nearest playground and park
 ---

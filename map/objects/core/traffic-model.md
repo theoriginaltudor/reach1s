@@ -3,7 +3,7 @@ type: object
 cluster: core
 universe: live
 status: verified
-verified: 2026-12-06 @ 75c213a
+verified: 2026-12-06 @ 5db924d
 entity: packages/core/src/traffic.ts
 description: HistoricalTrafficModel and TRAFFIC_PROFILES, which slow car edge costs by time of day around Danish metro areas
 ---

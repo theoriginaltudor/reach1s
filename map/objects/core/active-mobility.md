@@ -3,7 +3,7 @@ type: object
 cluster: core
 universe: live
 status: verified
-verified: 2026-12-06 @ 75c213a
+verified: 2026-12-06 @ 5db924d
 entity: packages/core/src/active-mobility.ts
 description: walk and bike graph derived from the car graph in the browser; powers school trips, parks and transit access legs
 ---

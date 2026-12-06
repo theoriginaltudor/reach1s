@@ -3,7 +3,7 @@ type: object
 cluster: formats
 universe: live
 status: verified
-verified: 2026-12-06 @ 75c213a
+verified: 2026-12-06 @ 5db924d
 entity: tools/gtfs2transit.py
 description: denmark-transit.bin, a RAPTOR timetable of weekday rush-hour trips with stops snapped to RCH1 nodes
 ---

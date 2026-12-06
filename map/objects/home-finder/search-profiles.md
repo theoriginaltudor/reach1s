@@ -3,7 +3,7 @@ type: object
 cluster: home-finder
 universe: live
 status: verified
-verified: 2026-12-06 @ 75c213a
+verified: 2026-12-06 @ 5db924d
 entity: apps/home-finder/src/setup.ts
 description: Five life-stage presets (Single, With partner, With kids, Older couple, Older living alone) that seed every query default
 ---

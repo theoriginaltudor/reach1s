@@ -1,7 +1,7 @@
 ---
 type: process
 status: verified
-verified: 2026-12-06 @ 75c213a
+verified: 2026-12-06 @ 5db924d
 description: How Home Finder saves settings to localStorage and restores them at boot, including first-run setup and reset
 consumes: [../objects/home-finder/persisted-state.md, ../objects/home-finder/search-profiles.md]
 produces: []
