@@ -7,11 +7,10 @@ import {
 } from "@reach1s/core";
 import {
   SchoolReachEngine,
-  type HomeSchoolsResult,
+  type ReachableSchool,
   type SchoolFilterOptions,
   type SchoolsDataset,
   type SchoolTravelMode,
-  type SchoolZonesResult,
 } from "./engine/schools.ts";
 import { parseTransitBin, TransitEngine } from "./engine/transit.ts";
 import {
@@ -42,20 +41,12 @@ export interface InitRequest {
   transitUrl: string;
 }
 
-export interface SchoolZonesRequest {
-  type: "schools-zones";
+/** Schools within reach of a home or tapped point, for its popup. */
+export interface NearbySchoolsRequest {
+  type: "nearby-schools";
   requestId: number;
-  travelMode: SchoolTravelMode;
-  maxTimeSec: number;
-  filter: SchoolFilterOptions;
-  clipBbox?: readonly [number, number, number, number];
-}
-
-export interface SchoolHomeRequest {
-  type: "schools-home";
-  requestId: number;
-  lat: number;
-  lon: number;
+  /** RCH1 node of the house (`HouseRecord.u`) or the tapped spot (`NeighborhoodSnapshot.node`). */
+  node: number;
   travelMode: SchoolTravelMode;
   maxTimeSec: number;
   filter: SchoolFilterOptions;
@@ -79,8 +70,7 @@ export interface LivabilityInspectRequest {
 
 export type WorkerRequest =
   | InitRequest
-  | SchoolZonesRequest
-  | SchoolHomeRequest
+  | NearbySchoolsRequest
   | LivabilitySpreadRequest
   | LivabilityInspectRequest;
 
@@ -106,22 +96,10 @@ export interface ErrorResponse {
   message: string;
 }
 
-export interface SchoolZonesResponse {
-  type: "schools-zones";
+export interface NearbySchoolsResponse {
+  type: "nearby-schools";
   requestId: number;
-  travelMode: SchoolTravelMode;
-  maxTimeSec: number;
-  result: SchoolZonesResult;
-  totalMs: number;
-}
-
-export interface SchoolHomeResponse {
-  type: "schools-home";
-  requestId: number;
-  travelMode: SchoolTravelMode;
-  maxTimeSec: number;
-  result: HomeSchoolsResult;
-  totalMs: number;
+  schools: ReachableSchool[];
 }
 
 export interface LivabilitySpreadResponse {
@@ -140,8 +118,7 @@ export type WorkerResponse =
   | ProgressResponse
   | InitResponse
   | ErrorResponse
-  | SchoolZonesResponse
-  | SchoolHomeResponse
+  | NearbySchoolsResponse
   | LivabilitySpreadResponse
   | LivabilityInspectResponse;
 
@@ -246,46 +223,22 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
       return;
     }
 
-    if (msg.type === "schools-zones") {
-      if (!schoolEngine || !schoolsData) throw new Error("Schools dataset not initialized");
-      const t0 = performance.now();
-      const result = schoolEngine.computeSweetSpotZones(
-        schoolsData.schools,
-        msg.filter,
-        msg.travelMode,
-        msg.maxTimeSec,
-        msg.clipBbox,
-      );
+    if (msg.type === "nearby-schools") {
+      const schools =
+        schoolEngine && schoolsData
+          ? schoolEngine.nearbySchools(
+              schoolsData.schools,
+              msg.filter,
+              msg.node,
+              msg.travelMode,
+              msg.maxTimeSec,
+            )
+          : [];
       self.postMessage({
-        type: "schools-zones",
+        type: "nearby-schools",
         requestId: msg.requestId,
-        travelMode: msg.travelMode,
-        maxTimeSec: msg.maxTimeSec,
-        result,
-        totalMs: performance.now() - t0,
-      } satisfies SchoolZonesResponse);
-      return;
-    }
-
-    if (msg.type === "schools-home") {
-      if (!schoolEngine || !schoolsData) throw new Error("Schools dataset not initialized");
-      const t0 = performance.now();
-      const result = schoolEngine.queryHomeSchools(
-        schoolsData.schools,
-        msg.filter,
-        msg.lat,
-        msg.lon,
-        msg.travelMode,
-        msg.maxTimeSec,
-      );
-      self.postMessage({
-        type: "schools-home",
-        requestId: msg.requestId,
-        travelMode: msg.travelMode,
-        maxTimeSec: msg.maxTimeSec,
-        result,
-        totalMs: performance.now() - t0,
-      } satisfies SchoolHomeResponse);
+        schools,
+      } satisfies NearbySchoolsResponse);
       return;
     }
 

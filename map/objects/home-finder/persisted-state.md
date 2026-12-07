@@ -3,9 +3,9 @@ type: object
 cluster: home-finder
 universe: live
 status: verified
-verified: 2026-12-06 @ 5db924d
+verified: 2026-12-07 @ 11b5269
 entity: apps/home-finder/src/storage.ts
-description: What Home Finder keeps in localStorage (filters, mode, map camera, saved homes) and how it is validated and migrated
+description: What Home Finder keeps in localStorage (filters, map camera, saved homes) and how it is validated and migrated
 ---
 
 # Persisted state
@@ -18,11 +18,11 @@ The app has no accounts and no server, so a returning visitor's setup lives on t
 
 ## Shape
 
-- `PersistedAppState`: `setupCompleted`, `skipped`, `appMode`, `spot` (`SetupPreferences` plus school filters and layer toggles), `schools` (Schools Explorer settings and home pin), `mapCamera`.
+- `PersistedAppState`: `setupCompleted`, `skipped`, `spot` (`SetupPreferences` plus school filters and layer toggles), `mapCamera`. States saved before 3b72c1d also carry `appMode` and `schools` (Schools Explorer); `loadAppState` ignores them and the next save drops them.
 - `loadAppState`, `saveAppState`, `loadSavedHouseIds`, `saveSavedHouseIds`, `clearAppStorage`.
 - `?reset=1` clears storage on load, and `?setup=1` reopens the setup modal.
 
-Citations: `apps/home-finder/src/storage.ts:18`, `apps/home-finder/src/storage.ts:28`, `apps/home-finder/src/storage.ts:48`, `apps/home-finder/src/storage.ts:251`, `apps/home-finder/src/storage.ts:316`, `apps/home-finder/src/main.ts:401`, `apps/home-finder/src/main.ts:438`, `apps/home-finder/src/main.ts:476`
+Citations: `apps/home-finder/src/storage.ts:12`, `apps/home-finder/src/storage.ts:22`, `apps/home-finder/src/storage.ts:32`, `apps/home-finder/src/storage.ts:207`, `apps/home-finder/src/storage.ts:268`, `apps/home-finder/src/main.ts:350`, `apps/home-finder/src/main.ts:377`, `apps/home-finder/src/main.ts:415`
 
 ## Connected to
 

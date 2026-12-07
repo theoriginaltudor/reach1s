@@ -3,9 +3,9 @@ type: object
 cluster: home-finder
 universe: live
 status: verified
-verified: 2026-12-06 @ 5db924d
+verified: 2026-12-07 @ 11b5269
 entity: apps/home-finder/src/worker.ts
-description: The typed message contract between main.ts and the Home Finder web worker (init, schools-*, livability-*)
+description: The typed message contract between main.ts and the Home Finder web worker (init, livability-*, nearby-schools)
 ---
 
 # Worker protocol
@@ -14,7 +14,7 @@ The `WorkerRequest` / `WorkerResponse` unions in `apps/home-finder/src/worker.ts
 
 ## Why this shape
 
-The graph and engines take hundreds of MB and seconds to load, so they stay off the main thread. Every query is fire-and-forget with a `requestId`. The main thread drops replies that are no longer the latest (`latestSchoolZonesReqId`, `latestSchoolHomeReqId`, `latestInspectReqId`), and pin drags are coalesced by a `PinGate` so only one spread runs at a time. The score raster's `ArrayBuffer` is transferred, not copied.
+The graph and engines take hundreds of MB and seconds to load, so they stay off the main thread. Every query is fire-and-forget with a `requestId`. The main thread drops replies that are no longer the latest (`latestInspectReqId`, `latestNearbySchoolsReqId`), and pin drags are coalesced by a `PinGate` so only one spread runs at a time. The score raster's `ArrayBuffer` is transferred, not copied.
 
 ## Shape
 
@@ -23,10 +23,9 @@ The graph and engines take hundreds of MB and seconds to load, so they stay off 
 | `init` (8 data URLs) | `progress`*, then `ready` or `error` | fetch and parse all datasets, build engines |
 | `livability-spread` | `livability-spread` | full Home Finder result for the work pin |
 | `livability-inspect` | `livability-inspect` | neighborhood snapshot for a map tap |
-| `schools-zones` | `schools-zones` | school catchment polygons for the viewport |
-| `schools-home` | `schools-home` | schools reachable from the home pin |
+| `nearby-schools` | `nearby-schools` | schools within the kid's walk/bike limit of an open house or neighborhood popup, from its RCH1 node (`HouseRecord.u` or `NeighborhoodSnapshot.node`, the node the score reads); the reply fills that popup, with the settings it was asked with, if it is still open |
 
-Citations: `apps/home-finder/src/worker.ts:33`, `apps/home-finder/src/worker.ts:80`, `apps/home-finder/src/worker.ts:139`, `apps/home-finder/src/worker.ts:195`, `apps/home-finder/src/worker.ts:292`, `apps/home-finder/src/worker.ts:311`, `apps/home-finder/src/pin-gate.ts:11`, `apps/home-finder/src/main.ts:678`, `apps/home-finder/src/main.ts:1072`
+Citations: `apps/home-finder/src/worker.ts:32`, `apps/home-finder/src/worker.ts:71`, `apps/home-finder/src/worker.ts:117`, `apps/home-finder/src/worker.ts:172`, `apps/home-finder/src/worker.ts:226`, `apps/home-finder/src/worker.ts:245`, `apps/home-finder/src/worker.ts:264`, `apps/home-finder/src/pin-gate.ts:11`, `apps/home-finder/src/main.ts:567`, `apps/home-finder/src/main.ts:599`, `apps/home-finder/src/main.ts:894`
 
 ## Connected to
 

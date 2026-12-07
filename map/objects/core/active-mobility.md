@@ -3,7 +3,7 @@ type: object
 cluster: core
 universe: live
 status: verified
-verified: 2026-12-06 @ 5db924d
+verified: 2026-12-07 @ 11b5269
 entity: packages/core/src/active-mobility.ts
 description: walk and bike graph derived from the car graph in the browser; powers school trips, parks and transit access legs
 ---
@@ -30,7 +30,7 @@ Citations: `packages/core/src/active-mobility.ts:3`, `packages/core/src/active-m
 
 ## If you change this
 
-- **Hits:** school travel times (Schools Explorer and the Home Finder school filter), park and playground walks, Transit and Bike + Train commutes, `scripts/benchmark-schools.ts`, `scripts/verify-transit.ts`.
+- **Hits:** school travel times (the Home Finder school filter and the popup school list), park and playground walks, Transit and Bike + Train commutes, `scripts/benchmark-schools.ts`, `scripts/verify-transit.ts`.
 - **Does not hit:** car times, the [green proximity file](../formats/rgrn-green-bin.md) (precomputed offline in C++ with its own rules).
 
 ## Surfaces

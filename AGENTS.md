@@ -9,7 +9,7 @@ Browser-only road, transit and bike reachability for Denmark: a shared engine (`
 | `packages/core/` | `@reach1s/core`: RCH1 graph parser, Dijkstra solver, traffic model, walk/bike graph, isochrones |
 | `apps/reach/` | Drive-time reach map (port 5173) |
 | `apps/emergency/` | Hospital / fire / ambulance coverage optimizer (port 5174) |
-| `apps/home-finder/` | Family home finder + schools explorer (port 5175) |
+| `apps/home-finder/` | Family home finder (port 5175) |
 | `tools/` | C++ and Python builders that turn OSM, GTFS and government data into `data/*` |
 | `scripts/` | Benchmarks, accuracy checks, and the Vite plugin that serves `data/` |
 | `data/` | Built datasets. Gitignored, never committed. Rebuild with `npm run data:denmark` |

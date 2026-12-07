@@ -55,30 +55,9 @@
             </div>
           </div>
           <div class="tools-menu-wrap" id="tools-menu-wrap">
-            <button
-              type="button"
-              class="tools-btn"
-              id="tools-menu-btn"
-              aria-haspopup="menu"
-              aria-expanded="false"
-            >
-              View <span class="caret" aria-hidden="true"></span>
+            <button type="button" class="tools-btn" id="tools-menu-btn" aria-haspopup="dialog">
+              Setup
             </button>
-            <div class="tools-dropdown" id="tools-dropdown" role="menu" hidden>
-              <button type="button" class="tools-item active" data-mode="spot" role="menuitem">
-                <span>Home Finder</span>
-                <small id="tools-spot-sub">Commute, budget, priorities and homes</small>
-              </button>
-              <button type="button" class="tools-item" data-mode="schools" role="menuitem">
-                <span>Schools Explorer</span>
-                <small>All 1,228 ranked schools, by walk or bike</small>
-              </button>
-              <div class="tools-divider" role="separator"></div>
-              <button type="button" class="tools-item" id="tools-open-setup" role="menuitem">
-                <span>Change setup</span>
-                <small>Who the home is for, and default priorities</small>
-              </button>
-            </div>
           </div>
         </div>
       </div>
@@ -147,7 +126,7 @@
               <span class="field-label">Scoring priorities</span>
               <div class="spot-toggles">
                 <label class="mini-check">
-                  <span>Top schools (≤ 10 min)</span>
+                  <span id="spot-prio-schools-label">Top schools (≤ 10 min)</span>
                   <input type="checkbox" role="switch" id="spot-prio-schools" checked />
                 </label>
                 <label class="mini-check">
@@ -279,66 +258,6 @@
         </div>
       </div>
 
-      <div class="hud-collapsible" id="panel-schools" hidden>
-        <div class="school-controls">
-          <div class="drawer-field">
-            <span class="field-label">Kids' travel mode and max time</span>
-            <div class="school-row">
-              <div class="seg-group" id="school-mode-group">
-                <button type="button" class="seg-btn" data-mode="walk">Walk</button>
-                <button type="button" class="seg-btn active" data-mode="bike">Bike</button>
-              </div>
-              <div class="seg-group" id="school-time-group">
-                <button type="button" class="seg-btn" data-min="5">5 min</button>
-                <button type="button" class="seg-btn active" data-min="10">10 min</button>
-                <button type="button" class="seg-btn" data-min="15">15 min</button>
-              </div>
-            </div>
-          </div>
-
-          <div class="drawer-field">
-            <span class="field-label">School type and ranking</span>
-            <div class="school-row">
-              <div class="seg-group" id="school-type-group">
-                <button type="button" class="seg-btn active" data-stype="all">All</button>
-                <button type="button" class="seg-btn" data-stype="public">Public</button>
-                <button type="button" class="seg-btn" data-stype="private">Private</button>
-              </div>
-              <div class="seg-group" id="school-rank-group">
-                <button type="button" class="seg-btn active" data-rank="gpa">Exam GPA</button>
-                <button type="button" class="seg-btn" data-rank="ue">Value-add</button>
-              </div>
-            </div>
-          </div>
-
-          <div class="drawer-field">
-            <span class="field-label">Highlight school tier</span>
-            <div class="seg-group seg-four" id="school-tier-group">
-              <button type="button" class="seg-btn active" data-tier="top10">Top 10%</button>
-              <button type="button" class="seg-btn" data-tier="top25">Top 25%</button>
-              <button type="button" class="seg-btn" data-tier="gpa85">GPA ≥ 8.5</button>
-              <button type="button" class="seg-btn" data-tier="all">All</button>
-            </div>
-          </div>
-        </div>
-
-        <div class="school-summary-bar" id="school-zone-summary">
-          Loading official 2026 school catchments…
-        </div>
-
-        <div class="school-home-card" id="school-home-card">
-          <div class="school-home-head">
-            <span class="school-home-title" id="school-home-title">Reachable from Home pin</span>
-            <span class="school-home-badge" id="school-home-badge">—</span>
-          </div>
-          <div class="school-list" id="school-list"></div>
-        </div>
-
-        <div class="presets">
-          <span class="section-label">Jump to area</span>
-          <div class="preset-buttons" id="school-city-buttons"></div>
-        </div>
-      </div>
     </aside>
 
     <div class="map-legend" id="map-legend-pill" role="note" aria-label="Map legend"></div>

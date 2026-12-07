@@ -6,8 +6,8 @@ Cards that say what each noun in reach1s is, how data moves between them, and wh
 
 | Product word | In code / files |
 |---|---|
-| Home Finder | `spot` mode (`HomeFinderMode = "spot"`), `livability-*` worker messages, `LivabilityEngine` |
-| Schools Explorer | `schools` mode, `schools-*` worker messages, `SchoolReachEngine` |
+| Home Finder | `spot` (`spotQuery`, `spot-*` map layers), `livability-*` worker messages, `LivabilityEngine` |
+| Schools in a popup | `nearby-schools` worker message, `SchoolReachEngine.nearbySchools`, `fillNearbySchools`. The separate Schools Explorer mode was removed in 3b72c1d |
 | Emergency Planner | "Milestone 2", `M2`, `osm2m2`, `bench:m2` |
 | Road graph | RCH1, `denmark-car.bin`, `RoadGraph` |
 | "Great family homes" count | `dreamHouseCount`: near a top school **and** outside the watch-list buffer, not the score-75 "Great fit" label |

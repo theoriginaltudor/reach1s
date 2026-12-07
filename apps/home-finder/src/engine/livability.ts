@@ -182,6 +182,8 @@ export interface LivabilityQuery {
 export interface NeighborhoodSnapshot {
   lat: number;
   lon: number;
+  /** RCH1 node the tap snapped to; the school and ER times are read there. */
+  node: number;
   commuteMode: CommuteMode;
   commuteMin: number | null;
   commuteRelTier: TransitReliabilityTier;
@@ -1451,6 +1453,7 @@ export class LivabilityEngine {
     return {
       lat,
       lon,
+      node: u,
       commuteMode,
       commuteMin,
       commuteRelTier,

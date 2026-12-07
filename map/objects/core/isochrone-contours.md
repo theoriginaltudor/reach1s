@@ -3,7 +3,7 @@ type: object
 cluster: core
 universe: live
 status: verified
-verified: 2026-12-06 @ 5db924d
+verified: 2026-12-07 @ 11b5269
 entity: packages/core/src/contour.ts
 description: buildIsochroneContours turns a solve result into GeoJSON travel-time polygons
 ---
@@ -29,7 +29,7 @@ Citations: `packages/core/src/contour.ts:7`, `packages/core/src/contour.ts:24`, 
 
 ## If you change this
 
-- **Hits:** Reach app rings, Home Finder commute rings and school zones (`LivabilityEngine`, `SchoolReachEngine`), Emergency coverage layers, `scripts/benchmark.ts`.
+- **Hits:** Reach app rings, Home Finder commute rings (`LivabilityEngine`), Emergency coverage layers, `scripts/benchmark.ts`.
 - **Does not hit:** the Home Finder score raster, which `LivabilityEngine` paints itself.
 
 ## Surfaces
