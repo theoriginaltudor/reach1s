@@ -3,7 +3,7 @@ type: object
 cluster: formats
 universe: live
 status: verified
-verified: 2026-12-07 @ 961d9a4
+verified: 2026-12-07 @ 0e161ff
 entity: tools/build-livability.py
 description: facilities, schools and houses JSON. Points with lat/lon plus a pre-snapped RCH1 node id `u`
 ---
