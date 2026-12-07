@@ -232,7 +232,9 @@ export class SchoolReachEngine {
     clipBbox?: readonly [number, number, number, number],
   ): SchoolZonesResult {
     const graph = this.ensureBuilt().graph;
-    const key = `${travelMode}:${maxTimeSec}:${filter.schoolType}:${filter.rankBy}:${filter.tier}`;
+    const key = filter.steinerOnly
+      ? `${travelMode}:${maxTimeSec}:steiner`
+      : `${travelMode}:${maxTimeSec}:${filter.schoolType}:${filter.rankBy}:${filter.tier}`;
 
     let zone = this.cachedZone && this.cachedZone.key === key ? this.cachedZone : null;
 
@@ -256,7 +258,10 @@ export class SchoolReachEngine {
         type: "FeatureCollection",
         features: allTyped.map((s) => {
           const r = filter.rankBy === "gpa" ? s.rg : s.ru;
-          const band = r <= top10Cut ? 3 : r <= top25Cut ? 2 : r <= totalCount * 0.55 ? 1 : 0;
+          // Steiner schools are exam-free, so they have no rank band; give them the top colour.
+          const band = filter.steinerOnly
+            ? 3
+            : r <= top10Cut ? 3 : r <= top25Cut ? 2 : r <= totalCount * 0.55 ? 1 : 0;
           return {
             type: "Feature",
             properties: {
@@ -269,6 +274,7 @@ export class SchoolReachEngine {
               e: s.e,
               ue: s.ue,
               sig: s.sig,
+              st: s.st ?? 0,
               rg: s.rg,
               ru: s.ru,
               q: qualifyingIds.has(s.id) ? 1 : 0,
@@ -387,7 +393,9 @@ export class SchoolReachEngine {
     }
 
     reachable.sort((a, b) =>
-      filter.rankBy === "gpa"
+      filter.steinerOnly
+        ? a.travelSec - b.travelSec
+        : filter.rankBy === "gpa"
         ? b.school.g - a.school.g || b.school.ue - a.school.ue || a.travelSec - b.travelSec
         : b.school.ue - a.school.ue || b.school.g - a.school.g || a.travelSec - b.travelSec,
     );

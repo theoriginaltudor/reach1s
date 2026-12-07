@@ -147,7 +147,7 @@
               <span class="field-label">Scoring priorities</span>
               <div class="spot-toggles">
                 <label class="mini-check">
-                  <span>Top schools (≤ 10 min)</span>
+                  <span id="spot-prio-schools-label">Top schools (≤ 10 min)</span>
                   <input type="checkbox" role="switch" id="spot-prio-schools" checked />
                 </label>
                 <label class="mini-check">
@@ -296,7 +296,12 @@
             </div>
           </div>
 
-          <div class="drawer-field">
+          <label class="mini-check steiner-toggle" id="school-steiner-wrap">
+            <span>Rudolf Steiner schools only</span>
+            <input type="checkbox" role="switch" id="school-steiner-toggle" />
+          </label>
+
+          <div class="drawer-field" id="school-type-field">
             <span class="field-label">School type and ranking</span>
             <div class="school-row">
               <div class="seg-group" id="school-type-group">
@@ -311,7 +316,7 @@
             </div>
           </div>
 
-          <div class="drawer-field">
+          <div class="drawer-field" id="school-tier-field">
             <span class="field-label">Highlight school tier</span>
             <div class="seg-group seg-four" id="school-tier-group">
               <button type="button" class="seg-btn active" data-tier="top10">Top 10%</button>

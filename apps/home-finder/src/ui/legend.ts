@@ -5,6 +5,8 @@ export interface LegendOptions {
   lowLabel: string;
   highLabel: string;
   showHomes: boolean;
+  /** Schools mode: only Rudolf Steiner schools are drawn, so there are no rank bands. */
+  steinerOnly?: boolean;
 }
 
 /**
@@ -31,6 +33,15 @@ export function renderLegend(el: HTMLElement, mode: HomeFinderMode, opts: Legend
           : ""
       }`;
     el.setAttribute("aria-label", `Map legend: area shading from ${opts.lowLabel} to ${opts.highLabel}`);
+  } else if (opts.steinerOnly) {
+    el.innerHTML = `
+      <span class="lg-group">
+        <span class="lg-item"><i class="lg-dot band-3" aria-hidden="true"></i>Rudolf Steiner school</span>
+      </span>
+      <span class="lg-group">
+        <span class="lg-item"><i class="lg-zone" aria-hidden="true"></i>Your reach</span>
+      </span>`;
+    el.setAttribute("aria-label", "Map legend: Rudolf Steiner schools");
   } else {
     el.innerHTML = `
       <span class="lg-group">

@@ -20,6 +20,8 @@ Visual identity: a light paper UI (`--paper`, petrol `--ink`, hairline `--rule`)
 
 Dark mode follows the device (`prefers-color-scheme`). There is no in-app toggle. `style.css` redefines every token in one dark block, and the map follows: `mapPalette()` reads the map-only tokens (`--map-ink`, `--watch-*`, `--income-*`, `--dot-ring`), and on a live switch `HomeFinderMapView` swaps the basemap (OpenFreeMap positron ↔ dark), then rebuilds its overlays from the last data it was given. Colour belongs in a token, not a hex value in a rule; otherwise one theme breaks.
 
+Rudolf Steiner schools only has two switches. Home Finder's (`spotQuery.steinerOnly`, persisted) relabels the scoring switch and hides the tier and type fields. The Schools Explorer's (`schoolFilter.steinerOnly`, session only, not in `PersistedAppState`) swaps the ranked top-school list, dots, popup and legend for a plain Steiner list sorted by travel time, because Steiner schools are exam-free and have no GPA or rank.
+
 On open, a saved camera keeps its centre but never opens closer than the overview zoom (9.1 phone, 9.7 desktop for Home Finder).
 
 ## Shape
@@ -34,7 +36,7 @@ On open, a saved camera keeps its centre but never opens closer than the overvie
 | `map-view.ts` | MapLibre wrapper: layers, markers, popups; reads CSS tokens for paint |
 | `style.css` | tokens at the top, then components, then `@media (max-width: 720px)` |
 
-Citations: `apps/home-finder/src/main.ts:252`, `apps/home-finder/src/main.ts:566`, `apps/home-finder/src/main.ts:836`, `apps/home-finder/src/main.ts:850`, `apps/home-finder/src/main.ts:866`, `apps/home-finder/src/main.ts:1184`, `apps/home-finder/src/ui/home-list.ts:45`, `apps/home-finder/src/ui/mobile-sheet.ts:26`, `apps/home-finder/src/map-view.ts:101`, `apps/home-finder/src/map-view.ts:171`
+Citations: `apps/home-finder/src/main.ts:257`, `apps/home-finder/src/main.ts:574`, `apps/home-finder/src/main.ts:846`, `apps/home-finder/src/main.ts:860`, `apps/home-finder/src/main.ts:876`, `apps/home-finder/src/main.ts:1206`, `apps/home-finder/src/ui/home-list.ts:45`, `apps/home-finder/src/ui/mobile-sheet.ts:26`, `apps/home-finder/src/map-view.ts:101`, `apps/home-finder/src/map-view.ts:171`
 
 ## Connected to
 

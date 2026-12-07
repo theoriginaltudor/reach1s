@@ -186,6 +186,10 @@ const schoolTimeGroupEl = $("school-time-group");
 const schoolTypeGroupEl = $("school-type-group");
 const schoolRankGroupEl = $("school-rank-group");
 const schoolTierGroupEl = $("school-tier-group");
+const schoolSteinerToggle = $<HTMLInputElement>("school-steiner-toggle");
+const schoolTypeFieldEl = $("school-type-field");
+const schoolTierFieldEl = $("school-tier-field");
+const spotPrioSchoolsLabelEl = $("spot-prio-schools-label");
 const schoolZoneSummaryEl = $("school-zone-summary");
 const schoolHomeTitleEl = $("school-home-title");
 const schoolHomeBadgeEl = $("school-home-badge");
@@ -240,6 +244,7 @@ const schoolFilter: SchoolFilterOptions = {
   schoolType: "all",
   rankBy: "gpa",
   tier: "top10",
+  steinerOnly: false,
 };
 let currentSchoolHome = { lat: SCHOOL_AREAS[0].lat, lon: SCHOOL_AREAS[0].lon };
 
@@ -512,6 +517,9 @@ function syncCustomizeSummary(): void {
   spotTrafficFieldEl.hidden = isTransit;
   spotSteinerWrapEl.hidden = !prios.schools;
   spotSchModeFieldEl.hidden = !prios.schools;
+  spotPrioSchoolsLabelEl.textContent = isSteiner
+    ? "Rudolf Steiner schools (≤ 10 min)"
+    : "Top schools (≤ 10 min)";
   spotTierFieldEl.hidden = !prios.schools || isSteiner;
   spotSchTypeFieldEl.hidden = !prios.schools || isSteiner;
   spotAvoidFieldEl.hidden = !prios.safetyBuffer;
@@ -619,6 +627,7 @@ function syncUiFromState(): void {
   syncSegGroup(schoolTypeGroupEl, "stype", schoolFilter.schoolType);
   syncSegGroup(schoolRankGroupEl, "rank", schoolFilter.rankBy);
   syncSegGroup(schoolTierGroupEl, "tier", schoolFilter.tier);
+  syncSchoolSteinerUi();
 
   const budgetM = spotQuery.maxBudgetDkk / 1_000_000;
   spotBudgetSlider.value = budgetM.toFixed(1);
@@ -801,6 +810,7 @@ function syncMapModeVisibility(): void {
     lowLabel: "Weaker",
     highLabel: "Stronger fit",
     showHomes: spotShowHouses,
+    steinerOnly: Boolean(schoolFilter.steinerOnly),
   });
 }
 
@@ -1010,19 +1020,31 @@ function requestSchoolHome(lat: number, lon: number, moveMarker = true): void {
   schoolHomeGate.send(lat, lon, true);
 }
 
+/** Steiner mode swaps the ranking controls for a plain Rudolf Steiner school list. */
+function syncSchoolSteinerUi(): void {
+  schoolSteinerToggle.checked = Boolean(schoolFilter.steinerOnly);
+  schoolTypeFieldEl.hidden = Boolean(schoolFilter.steinerOnly);
+  schoolTierFieldEl.hidden = Boolean(schoolFilter.steinerOnly);
+}
+
 function renderReachableSchools(reachable: ReachableSchool[], qualifyingCount: number): void {
   const modeWord = schoolTravelMode === "walk" ? "walk" : "bike";
+  const steiner = Boolean(schoolFilter.steinerOnly);
+  const kindWord = steiner ? "Rudolf Steiner" : "top";
   schoolHomeTitleEl.textContent = `Reachable in ${schoolMaxMin} min by ${modeWord}`;
-  schoolHomeBadgeEl.textContent = `${reachable.length} found, ${qualifyingCount} top`;
+  schoolHomeBadgeEl.textContent = steiner
+    ? `${reachable.length} Rudolf Steiner`
+    : `${reachable.length} found, ${qualifyingCount} top`;
   if (appMode === "schools") {
-    mobileLatencyEl.textContent = `${qualifyingCount} top`;
-    sheetSummaryEl.textContent = `${qualifyingCount} top ${qualifyingCount === 1 ? "school" : "schools"} within ${schoolMaxMin} min by ${modeWord}`;
+    mobileLatencyEl.textContent = `${qualifyingCount} ${steiner ? "Steiner" : "top"}`;
+    sheetSummaryEl.textContent = `${qualifyingCount} ${kindWord} ${qualifyingCount === 1 ? "school" : "schools"} within ${schoolMaxMin} min by ${modeWord}`;
   }
 
   renderSchoolList(schoolListEl, reachable, {
     modeWord,
     maxMin: schoolMaxMin,
     rankBy: schoolFilter.rankBy,
+    steinerOnly: Boolean(schoolFilter.steinerOnly),
     onOpen(school, travelMin) {
       mapView.easeTo(school.lon, school.lat, 13.0, 400, true, true);
       showSchoolPopup(school, travelMin);
@@ -1125,7 +1147,7 @@ worker.onmessage = (event: MessageEvent<WorkerResponse>) => {
     mapView.setGeoJson("schools-points", res.schoolsGeojson);
     syncMapModeVisibility();
     const modeWord = msg.travelMode === "walk" ? "walk" : "bike";
-    schoolZoneSummaryEl.textContent = `${res.qualifyingCount.toLocaleString()} highlighted schools, shaded by ${Math.round(msg.maxTimeSec / 60)} min ${modeWord} zones`;
+    schoolZoneSummaryEl.textContent = `${res.qualifyingCount.toLocaleString()} ${schoolFilter.steinerOnly ? "Rudolf Steiner" : "highlighted"} schools, shaded by ${Math.round(msg.maxTimeSec / 60)} min ${modeWord} zones`;
     return;
   }
 
@@ -1438,6 +1460,11 @@ bindSegmentedControl(schoolRankGroupEl, "rank", (v) => {
 });
 bindSegmentedControl(schoolTierGroupEl, "tier", (v) => {
   schoolFilter.tier = v as SchoolTierFilter;
+  refreshSchools();
+});
+schoolSteinerToggle.addEventListener("change", () => {
+  schoolFilter.steinerOnly = schoolSteinerToggle.checked;
+  syncSchoolSteinerUi();
   refreshSchools();
 });
 

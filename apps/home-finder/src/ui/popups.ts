@@ -313,10 +313,18 @@ export function buildSchoolPopupHtml(
   travelMode: SchoolTravelMode,
   travelMin?: number,
 ): string {
-  const kind = school.t === 0 ? "Public school (Folkeskole)" : "Private / Friskole";
+  const steiner = school.st === 1;
+  const kind = steiner
+    ? "Rudolf Steiner school"
+    : school.t === 0
+      ? "Public school (Folkeskole)"
+      : "Private / Friskole";
   const ueStr = `${school.ue >= 0 ? "+" : ""}${school.ue.toFixed(1)}`;
   const ueCls = school.ue > 0 ? "pos" : school.ue < 0 ? "neg" : undefined;
-  const rows: DetailRow[] = [{ label: "National rank", html: `#<span class="num">${school.rg}</span> by exam GPA` }];
+  // Steiner schools are exam-free (prøvefri), so they carry no GPA, rank or value-add.
+  const rows: DetailRow[] = steiner
+    ? [{ label: "Exams", html: "Exam-free (prøvefri), so no GPA or ranking" }]
+    : [{ label: "National rank", html: `#<span class="num">${school.rg}</span> by exam GPA` }];
   if (travelMin !== undefined) {
     rows.push({
       label: "From Home pin",
@@ -326,11 +334,15 @@ export function buildSchoolPopupHtml(
   return `<div class="sp-body">
     <div class="sp-heading">${escapeHtml(school.n)}</div>
     <div class="sp-sub">${parts(kind, escapeHtml(school.k))}${school.a ? `<div>${escapeHtml(school.a)}</div>` : ""}</div>
-    ${statGrid([
-      { label: "Exam GPA", value: school.g.toFixed(1), cls: "school" },
-      { label: "Expected", value: school.e.toFixed(1) },
-      { label: "Value-add", value: ueStr, cls: ueCls },
-    ])}
+    ${
+      steiner
+        ? ""
+        : statGrid([
+            { label: "Exam GPA", value: school.g.toFixed(1), cls: "school" },
+            { label: "Expected", value: school.e.toFixed(1) },
+            { label: "Value-add", value: ueStr, cls: ueCls },
+          ])
+    }
     ${detailList(rows)}
   </div>`;
 }
