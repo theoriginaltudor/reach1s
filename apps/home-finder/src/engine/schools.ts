@@ -5,7 +5,6 @@
 import {
   ActiveMobilityCache,
   ReachSolver,
-  snapToNearestNode,
   type ActiveMobilityAssets,
   type RoadGraph,
 } from "@reach1s/core";
@@ -123,8 +122,8 @@ export class SchoolReachEngine {
   private getModeParams(mode: SchoolTravelMode) {
     const assets = this.ensureBuilt();
     return mode === "walk"
-      ? { edgeCost: assets.walkCost, blockedEdges: assets.walkBlocked, snapSpeedMps: 4.8 / 3.6 }
-      : { edgeCost: assets.bikeCost, blockedEdges: undefined, snapSpeedMps: 15.0 / 3.6 };
+      ? { edgeCost: assets.walkCost, blockedEdges: assets.walkBlocked }
+      : { edgeCost: assets.bikeCost, blockedEdges: undefined };
   }
 
   /**
@@ -149,25 +148,23 @@ export class SchoolReachEngine {
   }
 
   /**
-   * Every school (of the filter's type, or every Steiner school) reachable from a point within
+   * Every school (of the filter's type, or every Steiner school) reachable from a road node within
    * maxTimeSec by walk or bike, best first: Steiner by travel time, otherwise by the rank metric.
    * `qualifying` marks the ones in the filter's tier, the same set the Home Finder score uses.
+   * Starts at the node with no snap cost, as the score does, so the two always agree.
    */
   nearbySchools(
     schools: readonly SchoolRecord[],
     filter: SchoolFilterOptions,
-    lat: number,
-    lon: number,
+    node: number,
     travelMode: SchoolTravelMode,
     maxTimeSec: number,
   ): ReachableSchool[] {
     const graph = this.ensureBuilt().graph;
-    const snap = snapToNearestNode(graph, lat, lon, 2500);
-    if (!snap) return [];
+    if (!Number.isInteger(node) || node < 0 || node >= graph.nodeCount) return [];
 
-    const { edgeCost, blockedEdges, snapSpeedMps } = this.getModeParams(travelMode);
-    const initialCostSec = Math.min(maxTimeSec, snap.distanceMeters / snapSpeedMps);
-    this.solver!.solve([{ node: snap.node, initialCostSec }], { maxTimeSec, edgeCost, blockedEdges });
+    const { edgeCost, blockedEdges } = this.getModeParams(travelMode);
+    this.solver!.solve([{ node, initialCostSec: 0 }], { maxTimeSec, edgeCost, blockedEdges });
 
     const { allTyped, qualifying } = filterSchools(schools, filter);
     const qualifyingIds = new Set(qualifying.map((s) => s.id));

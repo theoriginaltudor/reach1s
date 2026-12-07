@@ -45,8 +45,8 @@ export interface InitRequest {
 export interface NearbySchoolsRequest {
   type: "nearby-schools";
   requestId: number;
-  lat: number;
-  lon: number;
+  /** RCH1 node of the house (`HouseRecord.u`) or the tapped spot (`NeighborhoodSnapshot.node`). */
+  node: number;
   travelMode: SchoolTravelMode;
   maxTimeSec: number;
   filter: SchoolFilterOptions;
@@ -229,8 +229,7 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
           ? schoolEngine.nearbySchools(
               schoolsData.schools,
               msg.filter,
-              msg.lat,
-              msg.lon,
+              msg.node,
               msg.travelMode,
               msg.maxTimeSec,
             )

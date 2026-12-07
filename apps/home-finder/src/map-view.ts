@@ -108,6 +108,8 @@ export class HomeFinderMapView {
   };
   private activePopup: maplibregl.Popup | null = null;
   private activePopupOffset = 12;
+  /** Set when the user pans or zooms after a popup opened; a late refit must not pan back. */
+  private userMovedSincePopup = false;
 
   constructor(
     container: string,
@@ -164,6 +166,9 @@ export class HomeFinderMapView {
       this.callbacks.onMapClick(e.lngLat.lat, e.lngLat.lng, hit);
     });
     this.map.on("moveend", () => this.callbacks.onMapMoveEnd());
+    this.map.on("movestart", (e) => {
+      if ((e as { originalEvent?: Event }).originalEvent) this.userMovedSincePopup = true;
+    });
   }
 
   private createMarker(className: string, pos: { lat: number; lon: number }): maplibregl.Marker {
@@ -508,12 +513,18 @@ export class HomeFinderMapView {
     else popup.setDOMContent(content);
     this.activePopup = popup.addTo(this.map);
     this.activePopupOffset = offset;
+    this.userMovedSincePopup = false;
     this.fitPopupInView(popup, offset);
   }
 
-  /** Re-fits the open popup after its content grew (e.g. its school list arrived). */
+  /**
+   * Re-fits the open popup after its content grew (e.g. its school list arrived), unless the
+   * user has moved the map since it opened.
+   */
   refitPopup(): void {
-    if (this.activePopup) this.fitPopupInView(this.activePopup, this.activePopupOffset);
+    if (this.activePopup && !this.userMovedSincePopup) {
+      this.fitPopupInView(this.activePopup, this.activePopupOffset);
+    }
   }
 
   /** Screen area not covered by the phone top bar and sheet, or the desktop panel. */

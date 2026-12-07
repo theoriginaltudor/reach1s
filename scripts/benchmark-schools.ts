@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { parseRchGraph } from "@reach1s/core";
+import { parseRchGraph, snapToNearestNode } from "@reach1s/core";
 import {
   SchoolReachEngine,
   type SchoolsDataset,
@@ -44,10 +44,12 @@ const homes = [
   { name: "Aarhus C", lat: 56.1530, lon: 10.2050 },
 ];
 
+const nodeOf = (h: { lat: number; lon: number }) => snapToNearestNode(graph, h.lat, h.lon, 3000)?.node ?? -1;
+
 for (const h of homes) {
   for (const mode of ["walk", "bike"] as const) {
     const t0 = performance.now();
-    const list = engine.nearbySchools(dataset.schools, filter, h.lat, h.lon, mode, 600);
+    const list = engine.nearbySchools(dataset.schools, filter, nodeOf(h), mode, 600);
     const ms = performance.now() - t0;
     const top = list.filter((r) => r.qualifying).length;
     console.log(`${h.name} ${mode} ≤10m: ${list.length} schools (${top} Top 25%) in ${ms.toFixed(1)} ms`);
@@ -61,8 +63,7 @@ for (const h of homes) {
 const steiner = engine.nearbySchools(
   dataset.schools,
   { ...filter, steinerOnly: true },
-  homes[0].lat,
-  homes[0].lon,
+  nodeOf(homes[0]),
   "bike",
   900,
 );

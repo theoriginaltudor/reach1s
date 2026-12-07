@@ -651,11 +651,6 @@ button {
   background: var(--sheet);
 }
 
-.seg-group.seg-four {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-}
-
 .seg-btn {
   flex: 1;
   min-width: 0;

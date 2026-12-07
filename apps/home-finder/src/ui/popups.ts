@@ -97,11 +97,20 @@ const TIER_TAGS: Record<SchoolTierFilter, { tag: string; none: string } | null> 
 
 /**
  * Fills a popup's Schools row with every school within reach, best first. Schools in the
- * search's tier get a tag; Steiner schools are exam-free, so they show no GPA.
+ * search's tier get a tag; Steiner schools are exam-free, so they show no GPA. `null` means
+ * the schools data never loaded.
  */
-export function fillNearbySchools(container: HTMLElement, schools: ReachableSchool[], ctx: PopupContext): void {
+export function fillNearbySchools(
+  container: HTMLElement,
+  schools: ReachableSchool[] | null,
+  ctx: PopupContext,
+): void {
   const slot = container.querySelector<HTMLElement>(`[${NEARBY_SCHOOLS_ATTR}]`);
   if (!slot) return;
+  if (!schools) {
+    slot.textContent = "School list unavailable";
+    return;
+  }
   const reach = `${ctx.schoolMaxMin} min ${ctx.schoolMode === "walk" ? "walk" : "bike"}`;
   if (schools.length === 0) {
     slot.textContent = ctx.steinerOnly ? `No Rudolf Steiner school within ${reach}` : `No school within ${reach}`;

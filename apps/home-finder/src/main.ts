@@ -320,8 +320,8 @@ const shouldOpenFirstRunSetup = !setupCompleted || forceSetup;
 let initialSpotDispatched = false;
 let latestInspectReqId = 0;
 let latestNearbySchoolsReqId = 0;
-/** The open popup waiting for its school list. */
-let nearbySchoolsTarget: HTMLElement | null = null;
+/** The open popup waiting for its school list, and the settings it was asked with. */
+let nearbySchoolsTarget: { el: HTMLElement; ctx: PopupContext } | null = null;
 
 let spotShowHouses = savedState ? savedState.spot.showHouses : true;
 let spotShowIncome = savedState ? savedState.spot.showIncome : false;
@@ -592,17 +592,24 @@ function requestInspect(lat: number, lon: number): void {
   });
 }
 
-/** Asks the worker for the schools around a popup's point; the reply fills that popup. */
-function requestNearbySchools(lat: number, lon: number, popupEl: HTMLElement): void {
-  if (!activePriorities().schools || !workerReady || !schoolsReady) return;
+/**
+ * Asks the worker for the schools around a popup's road node; the reply fills that popup.
+ * The node is the one the score reads, so the list and the fit always agree.
+ */
+function requestNearbySchools(node: number, popupEl: HTMLElement): void {
+  if (!activePriorities().schools) return;
+  const ctx = popupContext();
+  if (!workerReady || !schoolsReady) {
+    fillNearbySchools(popupEl, null, ctx);
+    return;
+  }
   const reqId = ++requestSeq;
   latestNearbySchoolsReqId = reqId;
-  nearbySchoolsTarget = popupEl;
+  nearbySchoolsTarget = { el: popupEl, ctx };
   postWorker({
     type: "nearby-schools",
     requestId: reqId,
-    lat,
-    lon,
+    node,
     travelMode: spotQuery.schoolMode,
     maxTimeSec: spotQuery.schoolMaxMin * 60,
     // The same filter the Home Finder score uses, so tagged schools match the fit.
@@ -750,7 +757,7 @@ function showHousePopup(item: ScoredHouse): void {
   const el = buildHousePopup(item, popupContext(), savedHouseIds.has(item.house.id));
   el.querySelector(`#${POPUP_SAVE_BTN_ID}`)?.addEventListener("click", () => toggleSavedHouse(item));
   mapView.showPopup(item.house.lon, item.house.lat, el, 12);
-  requestNearbySchools(item.house.lat, item.house.lon, el);
+  requestNearbySchools(item.house.u, el);
 }
 
 function showNeighborhoodSnapshot(snap: NeighborhoodSnapshot): void {
@@ -761,7 +768,7 @@ function showNeighborhoodSnapshot(snap: NeighborhoodSnapshot): void {
     setWorkLocation(place, snap.lat, snap.lon, { moveMarker: true });
   });
   mapView.showPopup(snap.lon, snap.lat, el, 8);
-  requestNearbySchools(snap.lat, snap.lon, el);
+  requestNearbySchools(snap.node, el);
 }
 
 // ---------------------------------------------------------------------------
@@ -960,9 +967,9 @@ worker.onmessage = (event: MessageEvent<WorkerResponse>) => {
 
   if (msg.type === "nearby-schools") {
     const target = nearbySchoolsTarget;
-    if (msg.requestId !== latestNearbySchoolsReqId || !target?.isConnected) return;
+    if (msg.requestId !== latestNearbySchoolsReqId || !target?.el.isConnected) return;
     nearbySchoolsTarget = null;
-    fillNearbySchools(target, msg.schools, popupContext());
+    fillNearbySchools(target.el, msg.schools, target.ctx);
     mapView.refitPopup();
   }
 };
