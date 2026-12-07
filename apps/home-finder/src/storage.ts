@@ -5,14 +5,8 @@ import type {
   LivabilityPriorities,
   SearchProfileId,
 } from "./engine/livability.ts";
-import type {
-  SchoolRankMetric,
-  SchoolTierFilter,
-  SchoolTravelMode,
-  SchoolTypeFilter,
-} from "./engine/schools.ts";
+import type { SchoolTierFilter, SchoolTravelMode, SchoolTypeFilter } from "./engine/schools.ts";
 import type { CommuteMode } from "./engine/transit.ts";
-import type { HomeFinderMode } from "./map-view.ts";
 import { getProfilePreset, type SetupPreferences } from "./setup.ts";
 
 export const APP_STATE_STORAGE_KEY = "reach1s_home_finder_state_v1";
@@ -35,30 +29,16 @@ export interface PersistedSpotState extends SetupPreferences {
   showSavedOnly: boolean;
 }
 
-export interface PersistedSchoolsState {
-  travelMode: SchoolTravelMode;
-  maxMin: number;
-  schoolType: SchoolTypeFilter;
-  rankBy: SchoolRankMetric;
-  tier: SchoolTierFilter;
-  homeLat: number;
-  homeLon: number;
-}
-
 export interface PersistedAppState {
   version: 1;
   setupCompleted: boolean;
   skipped: boolean;
-  appMode: HomeFinderMode;
   spot: PersistedSpotState;
-  schools: PersistedSchoolsState;
   mapCamera: PersistedMapCamera | null;
 }
 
 const DEFAULT_WORK_LAT = 55.6761;
 const DEFAULT_WORK_LON = 12.5683;
-const DEFAULT_SCHOOL_HOME_LAT = 55.7015;
-const DEFAULT_SCHOOL_HOME_LON = 12.5785;
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
   return Boolean(v) && typeof v === "object" && !Array.isArray(v);
@@ -107,16 +87,8 @@ function isValidSchoolType(v: unknown): v is SchoolTypeFilter {
   return v === "all" || v === "public" || v === "private";
 }
 
-function isValidSchoolRankMetric(v: unknown): v is SchoolRankMetric {
-  return v === "gpa" || v === "ue";
-}
-
 function isValidSpotSchoolTier(v: unknown): v is SchoolTierFilter {
   return v === "top10" || v === "top25" || v === "gpa85";
-}
-
-function isValidSchoolsTier(v: unknown): v is SchoolTierFilter {
-  return v === "top10" || v === "top25" || v === "gpa85" || v === "all";
 }
 
 function isValidDenmarkLatLon(lat: number, lon: number): boolean {
@@ -201,22 +173,6 @@ function normalizeSpotState(raw: Record<string, unknown>): PersistedSpotState {
   };
 }
 
-function normalizeSchoolsState(raw: Record<string, unknown>): PersistedSchoolsState {
-  const rawLat = Number(raw.homeLat);
-  const rawLon = Number(raw.homeLon);
-  const hasValidCoords = isValidDenmarkLatLon(rawLat, rawLon);
-
-  return {
-    travelMode: isValidSchoolTravelMode(raw.travelMode) ? raw.travelMode : "bike",
-    maxMin: pickFromAllowlist(raw.maxMin, [5, 10, 15], 10),
-    schoolType: isValidSchoolType(raw.schoolType) ? raw.schoolType : "all",
-    rankBy: isValidSchoolRankMetric(raw.rankBy) ? raw.rankBy : "gpa",
-    tier: isValidSchoolsTier(raw.tier) ? raw.tier : "top10",
-    homeLat: hasValidCoords ? rawLat : DEFAULT_SCHOOL_HOME_LAT,
-    homeLon: hasValidCoords ? rawLon : DEFAULT_SCHOOL_HOME_LON,
-  };
-}
-
 function normalizeMapCamera(raw: unknown): PersistedMapCamera | null {
   if (!isPlainObject(raw)) return null;
   const lon = Number(raw.lon);
@@ -253,15 +209,13 @@ export function loadAppState(): PersistedAppState | null {
     const data = parseJsonObject(localStorage.getItem(APP_STATE_STORAGE_KEY));
     if (data && data.version === 1) {
       const rawSpot = isPlainObject(data.spot) ? data.spot : {};
-      const rawSchools = isPlainObject(data.schools) ? data.schools : {};
-      const appMode: HomeFinderMode = data.appMode === "schools" ? "schools" : "spot";
+      // States saved before the Schools Explorer was removed also hold `appMode` and
+      // `schools`; they are ignored and dropped on the next save.
       return {
         version: 1,
         setupCompleted: typeof data.setupCompleted === "boolean" ? data.setupCompleted : true,
         skipped: Boolean(data.skipped),
-        appMode,
         spot: normalizeSpotState(rawSpot),
-        schools: normalizeSchoolsState(rawSchools),
         mapCamera: normalizeMapCamera(data.mapCamera),
       };
     }
@@ -272,9 +226,7 @@ export function loadAppState(): PersistedAppState | null {
         version: 1,
         setupCompleted: true,
         skipped: Boolean(legacy.skipped),
-        appMode: "spot",
         spot: normalizeSpotState(legacy),
-        schools: normalizeSchoolsState({}),
         mapCamera: null,
       };
     }

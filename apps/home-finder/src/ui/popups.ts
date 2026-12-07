@@ -3,7 +3,7 @@ import type {
   NeighborhoodSnapshot,
   ScoredHouse,
 } from "../engine/livability.ts";
-import type { SchoolRecord, SchoolTravelMode } from "../engine/schools.ts";
+import type { ReachableSchool, SchoolTierFilter, SchoolTravelMode } from "../engine/schools.ts";
 import {
   commuteModeWord,
   escapeHtml,
@@ -32,6 +32,8 @@ export interface PopupContext {
   senior: boolean;
   isEffectiveFamily: boolean;
   schoolMode: SchoolTravelMode;
+  schoolMaxMin: number;
+  schoolTier: SchoolTierFilter;
   steinerOnly: boolean;
   minAvoidKm: number;
   maxCommuteMin: number;
@@ -51,11 +53,6 @@ interface Stat {
 }
 
 interface DetailInfo {
-  schoolName: string | null;
-  schoolType: 0 | 1 | null;
-  schoolGpa: number | null;
-  schoolIsSteiner?: boolean;
-  schoolTravelMin: number | null;
   hospitalName: string | null;
   hospitalMin: number | null;
   playgroundWalkMin: number | null;
@@ -89,32 +86,57 @@ function relTag(tier: ReturnType<typeof reliabilityInfo>): string {
   return tier ? ` <span class="rel-tag ${tier.cls}">${tier.detail}</span>` : "";
 }
 
+const NEARBY_SCHOOLS_ATTR = "data-nearby-schools";
+const NEARBY_SCHOOLS_MAX = 5;
+const TIER_TAGS: Record<SchoolTierFilter, { tag: string; none: string } | null> = {
+  top10: { tag: "Top 10%", none: "None in the top 10%" },
+  top25: { tag: "Top 25%", none: "None in the top 25%" },
+  gpa85: { tag: "GPA 8.5+", none: "None with GPA 8.5+" },
+  all: null,
+};
+
+/**
+ * Fills a popup's Schools row with every school within reach, best first. Schools in the
+ * search's tier get a tag; Steiner schools are exam-free, so they show no GPA.
+ */
+export function fillNearbySchools(container: HTMLElement, schools: ReachableSchool[], ctx: PopupContext): void {
+  const slot = container.querySelector<HTMLElement>(`[${NEARBY_SCHOOLS_ATTR}]`);
+  if (!slot) return;
+  const reach = `${ctx.schoolMaxMin} min ${ctx.schoolMode === "walk" ? "walk" : "bike"}`;
+  if (schools.length === 0) {
+    slot.textContent = ctx.steinerOnly ? `No Rudolf Steiner school within ${reach}` : `No school within ${reach}`;
+    return;
+  }
+  const tier = ctx.steinerOnly ? null : TIER_TAGS[ctx.schoolTier];
+  const lines = schools.slice(0, NEARBY_SCHOOLS_MAX).map((r) => {
+    const s = r.school;
+    const top = Boolean(tier && r.qualifying);
+    const name = `${escapeHtml(s.n)}${top ? ` <span class="sp-school-tag">${tier!.tag}</span>` : ""}`;
+    const detail = s.st === 1 && s.g === 0 ? "Steiner, exam-free" : `GPA <span class="num">${s.g.toFixed(1)}</span>`;
+    const mins = `<span class="num">${Math.round(r.travelMin)}</span> min`;
+    return `<div class="sp-school${top ? " top" : ""}">${parts(name, detail, mins)}</div>`;
+  });
+  const head = `<div class="sp-school-note">Within ${reach}${
+    tier && !schools.some((r) => r.qualifying) ? `. ${tier.none}` : ""
+  }</div>`;
+  const more =
+    schools.length > NEARBY_SCHOOLS_MAX
+      ? `<div class="sp-school-note">+${schools.length - NEARBY_SCHOOLS_MAX} more</div>`
+      : "";
+  slot.innerHTML = head + lines.join("") + more;
+}
+
 function detailRows(info: DetailInfo, ctx: PopupContext): DetailRow[] {
   const { prios } = ctx;
   const rows: DetailRow[] = [];
   const modeLbl = ctx.schoolMode === "walk" ? "walk" : "bike";
 
   if (prios.schools) {
-    if (info.schoolName) {
-      const name = escapeHtml(info.schoolName);
-      const mins = `<span class="num">${Math.round(info.schoolTravelMin ?? 0)}</span> min ${modeLbl}`;
-      if (info.schoolIsSteiner) {
-        rows.push({ label: "School", html: parts(`${name} (Rudolf Steiner)`, mins) });
-      } else {
-        const kind = info.schoolType === 0 ? ", public" : info.schoolType === 1 ? ", private" : "";
-        rows.push({
-          label: "School",
-          html: parts(`${name}${kind}`, `GPA ${info.schoolGpa?.toFixed(1)}`, mins),
-        });
-      }
-    } else {
-      rows.push({
-        label: "School",
-        html: ctx.steinerOnly
-          ? `No Rudolf Steiner school within 10 min ${modeLbl}`
-          : `No top-ranked school within 10 min ${modeLbl}`,
-      });
-    }
+    // Filled in by fillNearbySchools once the worker replies.
+    rows.push({
+      label: "Schools",
+      html: `<div class="sp-schools" ${NEARBY_SCHOOLS_ATTR}><span class="sp-school-note">Finding schools within ${ctx.schoolMaxMin} min ${modeLbl}…</span></div>`,
+    });
   }
 
   if (prios.hospital) {
@@ -175,11 +197,6 @@ export function buildHousePopup(item: ScoredHouse, ctx: PopupContext, isSaved: b
   rows.push(
     ...detailRows(
       {
-        schoolName: item.bestSchoolName,
-        schoolType: item.bestSchoolType,
-        schoolGpa: item.bestSchoolGpa,
-        schoolIsSteiner: item.bestSchoolIsSteiner,
-        schoolTravelMin: item.schoolTravelMin,
         hospitalName: item.hospitalName,
         hospitalMin: item.hospitalMin,
         playgroundWalkMin: item.playgroundWalkMin,
@@ -306,45 +323,6 @@ export function buildNeighborhoodPopup(
     </div>
   `;
   return container;
-}
-
-export function buildSchoolPopupHtml(
-  school: SchoolRecord,
-  travelMode: SchoolTravelMode,
-  travelMin?: number,
-): string {
-  const steiner = school.st === 1 && school.g === 0;
-  const kind = steiner
-    ? "Rudolf Steiner school"
-    : school.t === 0
-      ? "Public school (Folkeskole)"
-      : "Private / Friskole";
-  const ueStr = `${school.ue >= 0 ? "+" : ""}${school.ue.toFixed(1)}`;
-  const ueCls = school.ue > 0 ? "pos" : school.ue < 0 ? "neg" : undefined;
-  // Steiner schools are exam-free (prøvefri), so they carry no GPA, rank or value-add.
-  const rows: DetailRow[] = steiner
-    ? [{ label: "Exams", html: "Exam-free (prøvefri), so no GPA or ranking" }]
-    : [{ label: "National rank", html: `#<span class="num">${school.rg}</span> by exam GPA` }];
-  if (travelMin !== undefined) {
-    rows.push({
-      label: "From Home pin",
-      html: `${travelMin.toFixed(1)} min ${travelMode === "walk" ? "walk" : "bike"}`,
-    });
-  }
-  return `<div class="sp-body">
-    <div class="sp-heading">${escapeHtml(school.n)}</div>
-    <div class="sp-sub">${parts(kind, escapeHtml(school.k))}${school.a ? `<div>${escapeHtml(school.a)}</div>` : ""}</div>
-    ${
-      steiner
-        ? ""
-        : statGrid([
-            { label: "Exam GPA", value: school.g.toFixed(1), cls: "school" },
-            { label: "Expected", value: school.e.toFixed(1) },
-            { label: "Value-add", value: ueStr, cls: ueCls },
-          ])
-    }
-    ${detailList(rows)}
-  </div>`;
 }
 
 export function buildAvoidPopupHtml(

@@ -5,14 +5,9 @@
 import {
   ActiveMobilityCache,
   ReachSolver,
-  buildIsochroneContours,
   snapToNearestNode,
   type ActiveMobilityAssets,
-  type IsochroneCollection,
-  type ReachResult,
   type RoadGraph,
-  type SnapResult,
-  type SourceSeed,
 } from "@reach1s/core";
 
 export type SchoolTravelMode = "walk" | "bike";
@@ -71,37 +66,14 @@ export interface ReachableSchool {
   qualifying: boolean;
 }
 
-export interface SchoolZonesResult {
-  qualifyingCount: number;
-  totalTypedCount: number;
-  totalSchoolsCount: number;
-  tierSummary: string;
-  zonesGeojson: IsochroneCollection;
-  schoolsGeojson: GeoJSON.FeatureCollection;
-  solveMs: number;
-  contourMs: number;
-}
-
-export interface HomeSchoolsResult {
-  snap: SnapResult | null;
-  homeGeojson: IsochroneCollection | null;
-  reachable: ReachableSchool[];
-  qualifyingReachableCount: number;
-  solveMs: number;
-  contourMs: number;
-}
-
+/** The schools a filter covers (`allTyped`) and the ones in its tier (`qualifying`). */
 function filterSchools(
   schools: readonly SchoolRecord[],
   filter: SchoolFilterOptions,
-): { allTyped: SchoolRecord[]; qualifying: SchoolRecord[]; tierSummary: string } {
+): { allTyped: SchoolRecord[]; qualifying: SchoolRecord[] } {
   if (filter.steinerOnly) {
     const steiner = schools.filter((s) => s.st === 1);
-    return {
-      allTyped: steiner,
-      qualifying: steiner,
-      tierSummary: `Rudolf Steiner (${steiner.length})`,
-    };
+    return { allTyped: steiner, qualifying: steiner };
   }
 
   const allTyped = schools.filter((s) => {
@@ -118,56 +90,23 @@ function filterSchools(
   );
 
   let qualifying: SchoolRecord[];
-  let tierSummary: string;
-
   if (filter.tier === "top10") {
-    const k = Math.max(1, Math.ceil(sorted.length * 0.1));
-    qualifying = sorted.slice(0, k);
-    const cutoff = qualifying[qualifying.length - 1];
-    tierSummary =
-      filter.rankBy === "gpa"
-        ? `Top 10% (GPA ≥ ${cutoff ? cutoff.g.toFixed(1) : "—"})`
-        : `Top 10% (UE ≥ ${cutoff ? `${cutoff.ue >= 0 ? "+" : ""}${cutoff.ue.toFixed(1)}` : "—"})`;
+    qualifying = sorted.slice(0, Math.max(1, Math.ceil(sorted.length * 0.1)));
   } else if (filter.tier === "top25") {
-    const k = Math.max(1, Math.ceil(sorted.length * 0.25));
-    qualifying = sorted.slice(0, k);
-    const cutoff = qualifying[qualifying.length - 1];
-    tierSummary =
-      filter.rankBy === "gpa"
-        ? `Top 25% (GPA ≥ ${cutoff ? cutoff.g.toFixed(1) : "—"})`
-        : `Top 25% (UE ≥ ${cutoff ? `${cutoff.ue >= 0 ? "+" : ""}${cutoff.ue.toFixed(1)}` : "—"})`;
+    qualifying = sorted.slice(0, Math.max(1, Math.ceil(sorted.length * 0.25)));
   } else if (filter.tier === "gpa85") {
     qualifying = sorted.filter((s) => s.g >= 8.5);
-    tierSummary = `GPA ≥ 8.5`;
   } else {
     qualifying = sorted;
-    tierSummary = `All ${sorted.length.toLocaleString()} schools`;
   }
 
-  return { allTyped, qualifying, tierSummary };
-}
-
-interface CachedZoneSolve {
-  key: string;
-  dist: Uint32Array;
-  visitedGen: Uint32Array;
-  settledNodes: Uint32Array;
-  settledCount: number;
-  generation: number;
-  costUnitScale: number;
-  qualifyingCount: number;
-  totalTypedCount: number;
-  tierSummary: string;
-  schoolsGeojson: GeoJSON.FeatureCollection;
-  solveMs: number;
+  return { allTyped, qualifying };
 }
 
 export class SchoolReachEngine {
   private readonly activeMobility: ActiveMobilityCache;
   private assets: ActiveMobilityAssets | null = null;
-  private zoneSolver: ReachSolver | null = null;
-  private homeSolver: ReachSolver | null = null;
-  private cachedZone: CachedZoneSolve | null = null;
+  private solver: ReachSolver | null = null;
 
   constructor(carGraph: RoadGraph, activeMobility?: ActiveMobilityCache) {
     this.activeMobility = activeMobility ?? new ActiveMobilityCache(carGraph);
@@ -176,8 +115,7 @@ export class SchoolReachEngine {
   private ensureBuilt(): ActiveMobilityAssets {
     if (!this.assets) {
       this.assets = this.activeMobility.getAssets();
-      this.zoneSolver = new ReachSolver(this.assets.graph);
-      this.homeSolver = new ReachSolver(this.assets.graph);
+      this.solver = new ReachSolver(this.assets.graph);
     }
     return this.assets;
   }
@@ -185,18 +123,8 @@ export class SchoolReachEngine {
   private getModeParams(mode: SchoolTravelMode) {
     const assets = this.ensureBuilt();
     return mode === "walk"
-      ? {
-          edgeCost: assets.walkCost,
-          blockedEdges: assets.walkBlocked,
-          snapSpeedMps: 4.8 / 3.6,
-          offRoadSpeedKmh: 4.8,
-        }
-      : {
-          edgeCost: assets.bikeCost,
-          blockedEdges: undefined,
-          snapSpeedMps: 15.0 / 3.6,
-          offRoadSpeedKmh: 12.0,
-        };
+      ? { edgeCost: assets.walkCost, blockedEdges: assets.walkBlocked, snapSpeedMps: 4.8 / 3.6 }
+      : { edgeCost: assets.bikeCost, blockedEdges: undefined, snapSpeedMps: 15.0 / 3.6 };
   }
 
   /**
@@ -213,7 +141,7 @@ export class SchoolReachEngine {
     this.ensureBuilt();
     const { qualifying } = filterSchools(schools, filter);
     const { edgeCost, blockedEdges } = this.getModeParams(travelMode);
-    const { timeSec, sourceIdx } = this.homeSolver!.solveNearestSource(
+    const { timeSec, sourceIdx } = this.solver!.solveNearestSource(
       qualifying.map((s) => s.u),
       { maxTimeSec, edgeCost, blockedEdges },
     );
@@ -221,174 +149,34 @@ export class SchoolReachEngine {
   }
 
   /**
-   * Compute unified multi-source "Sweet Spot" zones around all qualifying top schools.
-   * Caches the Dijkstra distance field so zooming/panning re-contours in ~4-10 ms without re-solving.
+   * Every school (of the filter's type, or every Steiner school) reachable from a point within
+   * maxTimeSec by walk or bike, best first: Steiner by travel time, otherwise by the rank metric.
+   * `qualifying` marks the ones in the filter's tier, the same set the Home Finder score uses.
    */
-  computeSweetSpotZones(
-    schools: readonly SchoolRecord[],
-    filter: SchoolFilterOptions,
-    travelMode: SchoolTravelMode,
-    maxTimeSec: number,
-    clipBbox?: readonly [number, number, number, number],
-  ): SchoolZonesResult {
-    const graph = this.ensureBuilt().graph;
-    const key = filter.steinerOnly
-      ? `${travelMode}:${maxTimeSec}:steiner`
-      : `${travelMode}:${maxTimeSec}:${filter.schoolType}:${filter.rankBy}:${filter.tier}`;
-
-    let zone = this.cachedZone && this.cachedZone.key === key ? this.cachedZone : null;
-
-    if (!zone) {
-      const { allTyped, qualifying, tierSummary } = filterSchools(schools, filter);
-      const qualifyingIds = new Set(qualifying.map((s) => s.id));
-      const { edgeCost, blockedEdges } = this.getModeParams(travelMode);
-
-      const sources: SourceSeed[] = qualifying.map((s) => ({ node: s.u }));
-      const reach = this.zoneSolver!.solve(sources, {
-        maxTimeSec,
-        edgeCost,
-        blockedEdges,
-      });
-
-      const totalCount = Math.max(1, schools.length);
-      const top10Cut = Math.ceil(totalCount * 0.1);
-      const top25Cut = Math.ceil(totalCount * 0.25);
-
-      const schoolsGeojson: GeoJSON.FeatureCollection = {
-        type: "FeatureCollection",
-        features: allTyped.map((s) => {
-          const r = filter.rankBy === "gpa" ? s.rg : s.ru;
-          // Steiner schools are exam-free, so they have no rank band; give them the top colour.
-          const band = filter.steinerOnly
-            ? 3
-            : r <= top10Cut ? 3 : r <= top25Cut ? 2 : r <= totalCount * 0.55 ? 1 : 0;
-          return {
-            type: "Feature",
-            properties: {
-              id: s.id,
-              n: s.n,
-              t: s.t,
-              k: s.k,
-              a: s.a ?? "",
-              g: s.g,
-              e: s.e,
-              ue: s.ue,
-              sig: s.sig,
-              st: s.st ?? 0,
-              rg: s.rg,
-              ru: s.ru,
-              q: qualifyingIds.has(s.id) ? 1 : 0,
-              band,
-            },
-            geometry: {
-              type: "Point",
-              coordinates: [s.lon, s.lat],
-            },
-          };
-        }),
-      };
-
-      zone = {
-        key,
-        dist: reach.dist,
-        visitedGen: reach.visitedGen,
-        settledNodes: reach.settledNodes,
-        settledCount: reach.settledCount,
-        generation: reach.generation,
-        costUnitScale: reach.costUnitScale,
-        qualifyingCount: qualifying.length,
-        totalTypedCount: allTyped.length,
-        tierSummary,
-        schoolsGeojson,
-        solveMs: reach.elapsedMs,
-      };
-      this.cachedZone = zone;
-    }
-
-    const reachView: ReachResult = {
-      settledCount: zone.settledCount,
-      settledNodes: zone.settledNodes,
-      dist: zone.dist,
-      visitedGen: zone.visitedGen,
-      generation: zone.generation,
-      costUnitScale: zone.costUnitScale,
-      algorithm: "dial",
-      elapsedMs: zone.solveMs,
-    };
-
-    const { offRoadSpeedKmh } = this.getModeParams(travelMode);
-    const halfSec = Math.round(maxTimeSec * 0.5);
-    const isWalk = travelMode === "walk";
-
-    const zonesGeojson = buildIsochroneContours(graph, reachView, {
-      thresholdsSec: [halfSec, maxTimeSec],
-      maxGridDim: clipBbox ? 300 : 420,
-      targetCellMeters: isWalk ? 45 : 95,
-      maxOffRoadMeters: isWalk ? 180 : 380,
-      offRoadSpeedKmh,
-      smoothPasses: 1,
-      clipBbox,
-    });
-
-    return {
-      qualifyingCount: zone.qualifyingCount,
-      totalTypedCount: zone.totalTypedCount,
-      totalSchoolsCount: schools.length,
-      tierSummary: zone.tierSummary,
-      zonesGeojson,
-      schoolsGeojson: zone.schoolsGeojson,
-      solveMs: zone.solveMs,
-      contourMs: zonesGeojson.meta.contourMs,
-    };
-  }
-
-  /**
-   * Evaluate a candidate Home pin: find all ranked Danish schools reachable within maxTimeSec
-   * by Walk or Bike, plus draw the exact razor-sharp Home reachability isochrone.
-   */
-  queryHomeSchools(
+  nearbySchools(
     schools: readonly SchoolRecord[],
     filter: SchoolFilterOptions,
     lat: number,
     lon: number,
     travelMode: SchoolTravelMode,
     maxTimeSec: number,
-  ): HomeSchoolsResult {
+  ): ReachableSchool[] {
     const graph = this.ensureBuilt().graph;
     const snap = snapToNearestNode(graph, lat, lon, 2500);
-    if (!snap) {
-      return {
-        snap: null,
-        homeGeojson: null,
-        reachable: [],
-        qualifyingReachableCount: 0,
-        solveMs: 0,
-        contourMs: 0,
-      };
-    }
+    if (!snap) return [];
 
-    const { edgeCost, blockedEdges, snapSpeedMps, offRoadSpeedKmh } = this.getModeParams(travelMode);
+    const { edgeCost, blockedEdges, snapSpeedMps } = this.getModeParams(travelMode);
     const initialCostSec = Math.min(maxTimeSec, snap.distanceMeters / snapSpeedMps);
-    const reach = this.homeSolver!.solve([{ node: snap.node, initialCostSec }], {
-      maxTimeSec,
-      edgeCost,
-      blockedEdges,
-    });
+    this.solver!.solve([{ node: snap.node, initialCostSec }], { maxTimeSec, edgeCost, blockedEdges });
 
     const { allTyped, qualifying } = filterSchools(schools, filter);
     const qualifyingIds = new Set(qualifying.map((s) => s.id));
 
     const reachable: ReachableSchool[] = [];
-    for (let i = 0; i < allTyped.length; i++) {
-      const s = allTyped[i];
-      const tSec = this.homeSolver!.getTimeSec(s.u);
+    for (const s of allTyped) {
+      const tSec = this.solver!.getTimeSec(s.u);
       if (tSec <= maxTimeSec) {
-        reachable.push({
-          school: s,
-          travelSec: tSec,
-          travelMin: tSec / 60,
-          qualifying: qualifyingIds.has(s.id),
-        });
+        reachable.push({ school: s, travelSec: tSec, travelMin: tSec / 60, qualifying: qualifyingIds.has(s.id) });
       }
     }
 
@@ -396,30 +184,9 @@ export class SchoolReachEngine {
       filter.steinerOnly
         ? a.travelSec - b.travelSec
         : filter.rankBy === "gpa"
-        ? b.school.g - a.school.g || b.school.ue - a.school.ue || a.travelSec - b.travelSec
-        : b.school.ue - a.school.ue || b.school.g - a.school.g || a.travelSec - b.travelSec,
+          ? b.school.g - a.school.g || b.school.ue - a.school.ue || a.travelSec - b.travelSec
+          : b.school.ue - a.school.ue || b.school.g - a.school.g || a.travelSec - b.travelSec,
     );
-
-    const qualifyingReachableCount = reachable.reduce((acc, r) => acc + (r.qualifying ? 1 : 0), 0);
-
-    const isWalk = travelMode === "walk";
-    const halfSec = Math.round(maxTimeSec * 0.5);
-    const homeGeojson = buildIsochroneContours(graph, reach, {
-      thresholdsSec: [halfSec, maxTimeSec],
-      maxGridDim: 220,
-      targetCellMeters: isWalk ? 35 : 70,
-      maxOffRoadMeters: isWalk ? 160 : 320,
-      offRoadSpeedKmh,
-      smoothPasses: 1,
-    });
-
-    return {
-      snap,
-      homeGeojson,
-      reachable,
-      qualifyingReachableCount,
-      solveMs: reach.elapsedMs,
-      contourMs: homeGeojson.meta.contourMs,
-    };
+    return reachable;
   }
 }

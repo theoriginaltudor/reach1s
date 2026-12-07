@@ -1,8 +1,5 @@
 import maplibregl from "maplibre-gl";
-import type { SchoolRecord } from "./engine/schools.ts";
 import { FIT_GOOD_MIN, FIT_GREAT_MIN } from "./format.ts";
-
-export type HomeFinderMode = "spot" | "schools";
 
 export interface MapCamera {
   lon: number;
@@ -26,8 +23,7 @@ export interface HomeFinderVisibility {
 export interface HomeFinderMapCallbacks {
   onMapClick(lat: number, lon: number, hitInteractiveDot: boolean): void;
   onMapMoveEnd(): void;
-  onMarkerDrag(mode: HomeFinderMode, lat: number, lon: number, ended: boolean): void;
-  onSchoolDotClick(school: SchoolRecord): void;
+  onMarkerDrag(lat: number, lon: number, ended: boolean): void;
   onHouseDotClick(houseId: string): void;
   onAvoidDotClick(area: { n: string; k: string; cat: string; lat: number; lon: number }): void;
   onIncomeHover(props: { name: string; medDisp: number; avgWage: number } | null): void;
@@ -36,7 +32,7 @@ export interface HomeFinderMapCallbacks {
 const TRANSPARENT_1PX =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
 const EMPTY_FC: GeoJSON.FeatureCollection = { type: "FeatureCollection", features: [] };
-const INTERACTIVE_DOT_LAYERS = ["schools-dots", "spot-houses-dots", "spot-avoid-dots"] as const;
+const INTERACTIVE_DOT_LAYERS = ["spot-houses-dots", "spot-avoid-dots"] as const;
 const BASEMAP = {
   light: "https://tiles.openfreemap.org/styles/positron",
   dark: "https://tiles.openfreemap.org/styles/dark",
@@ -79,9 +75,6 @@ function mapPalette() {
     ink: cssToken("--map-ink", "#14303A"),
     ink2: cssToken("--map-ink-2", "#52666C"),
     dotRing: cssToken("--dot-ring", "#FFFFFF"),
-    band1: cssToken("--band-1", "#A9C6E8"),
-    band2: cssToken("--band-2", "#4C86C6"),
-    band3: cssToken("--band-3", "#1D4E89"),
     fitGreat: cssToken("--fit-great", "#1F7A4D"),
     fitGood: cssToken("--fit-good", "#86B07A"),
     fitMixed: cssToken("--fit-mixed", "#C98F2E"),
@@ -102,39 +95,32 @@ export class HomeFinderMapView {
   private readonly map: maplibregl.Map;
   private readonly callbacks: HomeFinderMapCallbacks;
   private readonly spotCanvas = document.createElement("canvas");
-  private readonly markers: Record<HomeFinderMode, maplibregl.Marker>;
+  /** The work / area pin. */
+  private readonly marker: maplibregl.Marker;
   /** Latest data per source, so a basemap swap (light/dark) can rebuild the overlays. */
   private readonly sourceData = new Map<string, GeoJSON.FeatureCollection>();
   private lastRaster: RasterImageUpdate | null = null;
   private loaded = false;
-  private currentMode: HomeFinderMode = "spot";
   private lastVisibility: HomeFinderVisibility = {
     showHouses: true,
     showIncome: false,
     showAvoid: false,
   };
   private activePopup: maplibregl.Popup | null = null;
+  private activePopupOffset = 12;
 
   constructor(
     container: string,
-    initialCoords: Record<HomeFinderMode, { lat: number; lon: number }>,
+    pin: { lat: number; lon: number },
     callbacks: HomeFinderMapCallbacks,
-    initialOptions?: { mode?: HomeFinderMode; camera?: MapCamera | null },
+    camera?: MapCamera | null,
   ) {
     this.callbacks = callbacks;
-    this.currentMode = initialOptions?.mode ?? "spot";
     const desktop = !isMobileViewport();
-    const camera = initialOptions?.camera;
     const center: [number, number] = camera
       ? [camera.lon, camera.lat]
-      : this.currentMode === "schools"
-        ? [initialCoords.schools.lon, initialCoords.schools.lat]
-        : [
-            initialCoords.spot.lon - (desktop ? 0.18 : 0.08),
-            initialCoords.spot.lat + 0.02,
-          ];
-    const overviewZoom =
-      this.currentMode === "schools" ? (desktop ? 12.2 : 11.4) : desktop ? 9.7 : 9.1;
+      : [pin.lon - (desktop ? 0.18 : 0.08), pin.lat + 0.02];
+    const overviewZoom = desktop ? 9.7 : 9.1;
     // The saved camera is wherever the last session ended, often zoomed onto one home.
     // Keep its centre but open no closer than the overview, so you can see where you are.
     const zoom = camera ? Math.min(camera.zoom, overviewZoom) : overviewZoom;
@@ -157,11 +143,8 @@ export class HomeFinderMapView {
         ?.classList.remove("maplibregl-compact-show");
     });
 
-    this.markers = {
-      spot: this.createMarker("work-marker", "spot", initialCoords.spot),
-      schools: this.createMarker("home-marker", "schools", initialCoords.schools),
-    };
-    this.markers[this.currentMode].addTo(this.map);
+    this.marker = this.createMarker("work-marker", pin);
+    this.marker.addTo(this.map);
 
     // One handler for the first style and every theme swap: a swap tears down the
     // overlays, and this re-adds them. Fires again whenever a style finishes loading.
@@ -183,21 +166,17 @@ export class HomeFinderMapView {
     this.map.on("moveend", () => this.callbacks.onMapMoveEnd());
   }
 
-  private createMarker(
-    className: string,
-    mode: HomeFinderMode,
-    pos: { lat: number; lon: number },
-  ): maplibregl.Marker {
+  private createMarker(className: string, pos: { lat: number; lon: number }): maplibregl.Marker {
     const el = document.createElement("div");
     el.className = className;
     const marker = new maplibregl.Marker({ element: el, draggable: true }).setLngLat([pos.lon, pos.lat]);
     marker.on("drag", () => {
       const ll = marker.getLngLat();
-      this.callbacks.onMarkerDrag(mode, ll.lat, ll.lng, false);
+      this.callbacks.onMarkerDrag(ll.lat, ll.lng, false);
     });
     marker.on("dragend", () => {
       const ll = marker.getLngLat();
-      this.callbacks.onMarkerDrag(mode, ll.lat, ll.lng, true);
+      this.callbacks.onMarkerDrag(ll.lat, ll.lng, true);
     });
     return marker;
   }
@@ -212,89 +191,13 @@ export class HomeFinderMapView {
     if (this.lastRaster) {
       (this.map.getSource("spot-spread") as maplibregl.ImageSource | undefined)?.updateImage(this.lastRaster);
     }
-    this.syncMode(this.currentMode, this.lastVisibility);
+    this.syncVisibility(this.lastVisibility);
   }
 
   private registerLayers(): void {
-    if (this.map.getSource("schools-zones")) return;
+    if (this.map.getSource("spot-income")) return;
     const c = mapPalette();
     const firstSymbolId = this.map.getStyle().layers?.find((l) => l.type === "symbol")?.id;
-
-    this.map.addSource("schools-zones", { type: "geojson", data: EMPTY_FC });
-    this.map.addLayer(
-      {
-        id: "schools-zones-fill",
-        type: "fill",
-        source: "schools-zones",
-        layout: { visibility: "none" },
-        paint: {
-          "fill-color": c.band2,
-          "fill-opacity": ["case", ["<=", ["get", "thresholdMin"], 5.5], 0.2, 0.11],
-        },
-      },
-      firstSymbolId,
-    );
-    this.map.addLayer(
-      {
-        id: "schools-zones-outline",
-        type: "line",
-        source: "schools-zones",
-        layout: { visibility: "none" },
-        paint: { "line-color": c.band3, "line-width": 1, "line-opacity": 0.5 },
-      },
-      firstSymbolId,
-    );
-
-    this.map.addSource("schools-home", { type: "geojson", data: EMPTY_FC });
-    this.map.addLayer(
-      {
-        id: "schools-home-fill",
-        type: "fill",
-        source: "schools-home",
-        layout: { visibility: "none" },
-        paint: { "fill-color": c.ink, "fill-opacity": 0.07 },
-      },
-      firstSymbolId,
-    );
-    this.map.addLayer(
-      {
-        id: "schools-home-outline",
-        type: "line",
-        source: "schools-home",
-        layout: { visibility: "none" },
-        paint: { "line-color": c.ink, "line-width": 2, "line-opacity": 0.9 },
-      },
-      firstSymbolId,
-    );
-
-    this.map.addSource("schools-points", { type: "geojson", data: EMPTY_FC });
-    this.map.addLayer({
-      id: "schools-dots",
-      type: "circle",
-      source: "schools-points",
-      layout: { visibility: "none" },
-      paint: {
-        "circle-radius": [
-          "interpolate",
-          ["linear"],
-          ["zoom"],
-          6, ["case", ["==", ["get", "q"], 1], 3.4, 2.0],
-          10, ["case", ["==", ["get", "q"], 1], 6.0, 3.8],
-          13, ["case", ["==", ["get", "q"], 1], 8.2, 5.4],
-        ],
-        "circle-color": [
-          "match",
-          ["get", "band"],
-          3, c.band3,
-          2, c.band2,
-          1, c.band1,
-          "#9AA8AD",
-        ],
-        "circle-stroke-color": ["case", ["==", ["get", "q"], 1], c.ink, c.dotRing],
-        "circle-stroke-width": ["case", ["==", ["get", "q"], 1], 1.6, 1.0],
-        "circle-opacity": ["case", ["==", ["get", "q"], 1], 1, 0.62],
-      },
-    });
 
     this.map.addSource("spot-income", { type: "geojson", data: EMPTY_FC });
     this.map.addLayer(
@@ -489,31 +392,6 @@ export class HomeFinderMapView {
       });
     }
 
-    this.map.on("click", "schools-dots", (e) => {
-      const feat = e.features?.[0];
-      if (!feat || feat.geometry.type !== "Point") return;
-      e.originalEvent.stopPropagation();
-      const p = feat.properties as Record<string, unknown>;
-      const [lon, lat] = feat.geometry.coordinates;
-      this.callbacks.onSchoolDotClick({
-        id: String(p.id ?? ""),
-        n: String(p.n ?? ""),
-        t: Number(p.t) === 1 ? 1 : 0,
-        k: String(p.k ?? ""),
-        a: String(p.a ?? ""),
-        g: Number(p.g ?? 0),
-        e: Number(p.e ?? 0),
-        ue: Number(p.ue ?? 0),
-        sig: Number(p.sig) === 1 ? 1 : 0,
-        ...(Number(p.st) === 1 ? { st: 1 as const } : {}),
-        rg: Number(p.rg ?? 0),
-        ru: Number(p.ru ?? 0),
-        lat,
-        lon,
-        u: 0,
-      });
-    });
-
     this.map.on("click", "spot-houses-dots", (e) => {
       const feat = e.features?.[0];
       if (!feat || feat.geometry.type !== "Point") return;
@@ -590,49 +468,29 @@ export class HomeFinderMapView {
     src?.updateImage(update);
   }
 
-  syncMode(mode: HomeFinderMode, vis: HomeFinderVisibility): void {
-    this.currentMode = mode;
+  syncVisibility(vis: HomeFinderVisibility): void {
     this.lastVisibility = vis;
 
-    const isSpot = mode === "spot";
-    const isSchools = mode === "schools";
-
     const layerStates: readonly [string, boolean][] = [
-      ["schools-zones-fill", isSchools],
-      ["schools-zones-outline", isSchools],
-      ["schools-home-fill", isSchools],
-      ["schools-home-outline", isSchools],
-      ["schools-dots", isSchools],
-      ["spot-spread-raster", isSpot],
-      ["spot-rings-outline", isSpot],
-      ["spot-income-fill", isSpot && vis.showIncome],
-      ["spot-income-outline", isSpot && vis.showIncome],
-      ["spot-avoid-fill", isSpot && vis.showAvoid],
-      ["spot-avoid-outline", isSpot && vis.showAvoid],
-      ["spot-avoid-dots", isSpot && vis.showAvoid],
-      ["spot-houses-outline", isSpot && vis.showHouses],
-      ["spot-houses-dots", isSpot && vis.showHouses],
+      ["spot-income-fill", vis.showIncome],
+      ["spot-income-outline", vis.showIncome],
+      ["spot-avoid-fill", vis.showAvoid],
+      ["spot-avoid-outline", vis.showAvoid],
+      ["spot-avoid-dots", vis.showAvoid],
+      ["spot-houses-outline", vis.showHouses],
+      ["spot-houses-dots", vis.showHouses],
     ];
     for (const [id, visible] of layerStates) {
       this.setLayerVisibility(id, visible);
     }
-
-    for (const m of ["spot", "schools"] as const) {
-      const shouldShow = m === mode;
-      const marker = this.markers[m];
-      if (shouldShow && !marker.getElement().isConnected) marker.addTo(this.map);
-      else if (!shouldShow && marker.getElement().isConnected) marker.remove();
-    }
   }
 
-  setMarkerPosition(mode: HomeFinderMode, lat: number, lon: number, attach: boolean): void {
-    const marker = this.markers[mode];
-    marker.setLngLat([lon, lat]);
-    if (attach && !marker.getElement().isConnected) marker.addTo(this.map);
+  setMarkerPosition(lat: number, lon: number): void {
+    this.marker.setLngLat([lon, lat]);
   }
 
   setSpotPinMode(mode: "work" | "area"): void {
-    this.markers.spot.getElement().classList.toggle("area-pin", mode === "area");
+    this.marker.getElement().classList.toggle("area-pin", mode === "area");
   }
 
   showPopup(lon: number, lat: number, content: string | HTMLElement, offset = 12): void {
@@ -649,7 +507,13 @@ export class HomeFinderMapView {
     if (typeof content === "string") popup.setHTML(content);
     else popup.setDOMContent(content);
     this.activePopup = popup.addTo(this.map);
+    this.activePopupOffset = offset;
     this.fitPopupInView(popup, offset);
+  }
+
+  /** Re-fits the open popup after its content grew (e.g. its school list arrived). */
+  refitPopup(): void {
+    if (this.activePopup) this.fitPopupInView(this.activePopup, this.activePopupOffset);
   }
 
   /** Screen area not covered by the phone top bar and sheet, or the desktop panel. */

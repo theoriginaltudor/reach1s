@@ -10,7 +10,7 @@ packages/
 apps/
   reach/          Point-in-time drive reach map for any RCH1 country or region
   emergency/      Denmark hospital, fire, ambulance, and AED coverage optimizer
-  home-finder/    Denmark family home finder and ranked schools explorer
+  home-finder/    Denmark family home finder
 tools/            C++ and Python data builders (osm2rch, osm2m2, osm2green, schools, livability, GTFS)
 scripts/          Benchmarks, accuracy verification, and shared Vite data plugin
 data/             Compiled local datasets (gitignored)

@@ -10,7 +10,7 @@ export interface MobileSheetElements {
   doneBtn: HTMLElement;
   /** Element each query chip scrolls to when tapped. */
   chipTargets: Record<QueryChipTarget, HTMLElement>;
-  /** The View menu, its phone host (top bar) and its desktop host (panel header). */
+  /** The Setup button, its phone host (top bar) and its desktop host (panel header). */
   toolsMenu: HTMLElement;
   toolsMobileHost: HTMLElement;
   toolsDesktopHost: HTMLElement;
@@ -27,7 +27,7 @@ const SETTLE_MS = 220;
 /**
  * Phone shell around the panel: the bottom sheet (collapsed / expanded), the
  * "editing" state that reveals search controls above the results, and where the
- * View menu lives. Desktop ignores the classes it toggles.
+ * Setup button lives. Desktop ignores the classes it toggles.
  */
 export class MobileSheet {
   private editing = false;
