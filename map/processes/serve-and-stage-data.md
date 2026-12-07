@@ -23,7 +23,7 @@ Three apps share ~600 MB of `data/`, but each needs only a subset. Listing the f
 
 1. Dev and preview: middleware on `/data`. It stats an open descriptor so length and bytes match even mid-swap. JSON is sent `no-cache`, binaries `max-age=3600`. `scripts/vite-data-plugin.ts:36`
 2. Stage: `npm run stage:<app>` sets `COPY_DATA=1`, and `closeBundle` copies each listed file. `scripts/vite-data-plugin.ts:42`
-3. Home Finder only: `housesRefreshPlugin` re-runs `tools/build-livability.py --houses-only` at server start (if the listings are over 20 h old) and every night at 03:00. It checks the wall clock every 5 minutes, so a sleeping laptop catches up on wake, and it kills a running refresh when the server closes. The file is swapped atomically, so `/data` never serves half a file. Turn it off with `HOUSES_REFRESH=0`. `scripts/vite-houses-refresh.ts:25`
+3. Home Finder only: `housesRefreshPlugin` re-runs `tools/build-livability.py --houses-only` at server start (if the listings are over 20 h old) and every night at 03:00. It checks the wall clock every 5 minutes, so a sleeping laptop catches up on wake, and it kills a running refresh when the server closes. The file is swapped atomically, so `/data` never serves half a file. Turn it off with `HOUSES_REFRESH=0`. `scripts/vite-houses-refresh.ts:27`
 4. The app builds URLs from `import.meta.env.VITE_DATA_BASE_URL ?? "/data"` (for example `apps/home-finder/src/main.ts`).
 
 ## If you change this
