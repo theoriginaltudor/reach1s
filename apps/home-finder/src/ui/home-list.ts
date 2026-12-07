@@ -67,7 +67,9 @@ export function describeResults(input: ResultsCopyInput): ResultsCopy {
     const homes = plural(dreamCount, "home", "homes");
     return {
       title: `${fmtCount(dreamCount)} ${homes} near ${school}`,
-      titleNote: input.prios.safetyBuffer ? "All outside watch-list areas" : undefined,
+      // The count excludes watch-list areas; the list below it does not (those homes
+      // are scored down, not removed), so say what the number means.
+      titleNote: input.prios.safetyBuffer ? "Counted outside watch-list areas" : undefined,
       sheetSummary: `${fmtCount(dreamCount)} ${homes} near ${school}`,
       barCount: `${fmtCount(dreamCount)} near ${input.steinerOnly ? "Steiner" : "top"} ${plural(dreamCount, "school", "schools")}`,
     };

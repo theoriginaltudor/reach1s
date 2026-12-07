@@ -16,6 +16,7 @@ import argparse
 import concurrent.futures
 import os
 import sys
+import tempfile
 import json
 import math
 import urllib.parse
@@ -37,6 +38,10 @@ BOLIGSIDEN_URL = "https://api.boligsiden.dk/search/cases"
 # A refresh that comes back with fewer homes than this share of the current file is
 # treated as a failed fetch (API change, partial outage) and the old file is kept.
 MIN_KEEP_RATIO = 0.6
+# Denmark always has far more listings than this; fewer means the fetch broke.
+MIN_HOUSES = 1000
+# Abort instead of writing a partial snapshot when more than this share of pages fail.
+MAX_FAILED_PAGE_SHARE = 0.1
 
 
 def post_statbank(table: str, variables: list):
@@ -312,6 +317,7 @@ def build_houses_json():
     print(f"[build-livability] Boligsiden reports {total_h:,} houses ({pages_h}p) + {total_a:,} family apts ≥75m² ({pages_a}p)...")
 
     all_cases = list(first_h.get("cases", [])) + list(first_a.get("cases", []))
+    failed_pages = 0
     tasks = [("villa,terraced house", p, None) for p in range(2, pages_h + 1)]
     tasks += [("condo", p, {"minHousingArea": "75"}) for p in range(2, pages_a + 1)]
 
@@ -323,7 +329,15 @@ def build_houses_json():
                     data = fut.result()
                     all_cases.extend(data.get("cases", []))
                 except Exception as exc:
+                    failed_pages += 1
                     print(f"  [warn] {futs[fut]} failed: {exc}")
+        if failed_pages > len(tasks) * MAX_FAILED_PAGE_SHARE:
+            print(
+                f"[build-livability] {failed_pages} of {len(tasks)} Boligsiden pages failed; "
+                f"not writing a partial snapshot. Keeping the old file.",
+                file=sys.stderr,
+            )
+            sys.exit(2)
 
     snapper = RchSnapper(GRAPH_PATH)
     seen = set()
@@ -380,7 +394,7 @@ def build_houses_json():
         })
 
     previous = _current_house_count()
-    if previous and len(records) < previous * MIN_KEEP_RATIO:
+    if len(records) < MIN_HOUSES or (previous and len(records) < previous * MIN_KEEP_RATIO):
         print(
             f"[build-livability] Refusing to replace {HOUSES_OUT.name}: got {len(records):,} homes, "
             f"the current file has {previous:,}. Keeping the old file.",
@@ -395,9 +409,15 @@ def build_houses_json():
     }
     # Write next to the target, then swap, so a server reading the file mid-refresh
     # gets either the old or the new file, never half of one.
-    tmp = HOUSES_OUT.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(out, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
-    os.replace(tmp, HOUSES_OUT)
+    # A unique temp name, so two refreshes running at once can't write the same file.
+    fd, tmp = tempfile.mkstemp(dir=DATA_DIR, prefix="denmark-houses.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(out, f, ensure_ascii=False, separators=(",", ":"))
+        os.replace(tmp, HOUSES_OUT)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
     villas = sum(1 for r in records if r["t"] == 0)
     terraced = sum(1 for r in records if r["t"] == 1)
     apts = sum(1 for r in records if r["t"] == 2)
@@ -406,8 +426,8 @@ def build_houses_json():
 
 def _current_house_count() -> int:
     try:
-        return int(json.loads(HOUSES_OUT.read_text(encoding="utf-8")).get("totalCount", 0))
-    except (OSError, ValueError):
+        return int(json.loads(HOUSES_OUT.read_text(encoding="utf-8")).get("totalCount") or 0)
+    except (OSError, ValueError, TypeError, AttributeError):
         return 0
 
 

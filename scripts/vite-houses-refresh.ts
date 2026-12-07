@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import type { Logger, Plugin } from "vite";
@@ -14,6 +14,8 @@ export interface HousesRefreshOptions {
 
 const HOUSES_FILE = "data/denmark-houses.json";
 const TAG = "[houses-refresh]";
+/** How often to compare the wall clock with the next run time. */
+const CHECK_EVERY_MS = 5 * 60_000;
 
 /**
  * Keeps `data/denmark-houses.json` (a Boligsiden snapshot) fresh while a dev or preview
@@ -29,14 +31,15 @@ export function housesRefreshPlugin(options: HousesRefreshOptions): Plugin {
   const script = path.join(options.repoRoot, "tools/build-livability.py");
 
   let timer: NodeJS.Timeout | null = null;
-  let running = false;
+  let child: ChildProcess | null = null;
   let started = false;
+  let nextRunAt = 0;
 
-  function msUntilNextRun(now = new Date()): number {
+  function nextRunAfter(now: Date): number {
     const next = new Date(now);
     next.setHours(hour, 0, 0, 0);
     if (next <= now) next.setDate(next.getDate() + 1);
-    return next.getTime() - now.getTime();
+    return next.getTime();
   }
 
   function fileAgeMs(): number {
@@ -48,23 +51,24 @@ export function housesRefreshPlugin(options: HousesRefreshOptions): Plugin {
   }
 
   function refresh(logger: Logger, reason: string): void {
-    if (running) return;
-    running = true;
+    if (child) return;
     const t0 = Date.now();
     logger.info(`${TAG} refreshing home listings from Boligsiden (${reason})…`, { timestamp: true });
-    const child = spawn("python3", [script, "--houses-only"], { cwd: options.repoRoot });
+    const proc = spawn("python3", [script, "--houses-only"], { cwd: options.repoRoot });
+    child = proc;
     let tail = "";
     const keepTail = (chunk: Buffer) => {
       tail = (tail + chunk.toString()).slice(-2000);
     };
-    child.stdout.on("data", keepTail);
-    child.stderr.on("data", keepTail);
-    child.on("error", (err) => {
-      running = false;
+    proc.stdout?.on("data", keepTail);
+    proc.stderr?.on("data", keepTail);
+    proc.on("error", (err) => {
+      child = null;
       logger.warn(`${TAG} could not start python3: ${err.message}`, { timestamp: true });
     });
-    child.on("close", (code) => {
-      running = false;
+    proc.on("close", (code, signal) => {
+      child = null;
+      if (signal) return; // stopped with the server; the next start re-checks staleness
       const secs = Math.round((Date.now() - t0) / 1000);
       const last = tail.trim().split("\n").pop() ?? "";
       if (code === 0) {
@@ -77,12 +81,19 @@ export function housesRefreshPlugin(options: HousesRefreshOptions): Plugin {
     });
   }
 
+  /**
+   * Polls the wall clock instead of one long setTimeout: Node timers run on a
+   * monotonic clock that pauses while a laptop sleeps, which would push a 03:00
+   * run hours late. A check every few minutes catches up right after wake.
+   */
   function schedule(logger: Logger): void {
-    const delay = msUntilNextRun();
-    timer = setTimeout(() => {
+    nextRunAt = nextRunAfter(new Date());
+    timer = setInterval(() => {
+      const now = new Date();
+      if (now.getTime() < nextRunAt) return;
+      nextRunAt = nextRunAfter(now);
       refresh(logger, "nightly");
-      schedule(logger);
-    }, delay);
+    }, CHECK_EVERY_MS);
     // Don't keep the process alive just for this timer.
     timer.unref();
   }
@@ -100,8 +111,12 @@ export function housesRefreshPlugin(options: HousesRefreshOptions): Plugin {
     }
     schedule(logger);
     httpServer?.once("close", () => {
-      if (timer) clearTimeout(timer);
+      if (timer) clearInterval(timer);
       timer = null;
+      // Vite restarts on config edits; don't leave a refresh running into the next instance.
+      child?.kill();
+      child = null;
+      started = false;
     });
   }
 

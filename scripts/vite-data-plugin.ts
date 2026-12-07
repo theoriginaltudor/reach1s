@@ -12,11 +12,17 @@ function serveFromDir(dataDir: string) {
     if ((!isBin && !isJson) || !fs.existsSync(filePath)) {
       return next();
     }
-    const stat = fs.statSync(filePath);
+    // Open once and stat the descriptor, so Content-Length and the bytes sent come from
+    // the same file even if a refresh swaps it (os.replace) mid-request.
+    const fd = fs.openSync(filePath, "r");
+    const stat = fs.fstatSync(fd);
     res.setHeader("Content-Type", isJson ? "application/json; charset=utf-8" : "application/octet-stream");
     res.setHeader("Content-Length", String(stat.size));
-    res.setHeader("Cache-Control", "public, max-age=3600");
-    fs.createReadStream(filePath).pipe(res);
+    // JSON can change under a running server (nightly listings refresh): revalidate it.
+    // The binaries only change with a full data rebuild.
+    res.setHeader("Cache-Control", isJson ? "no-cache" : "public, max-age=3600");
+    res.setHeader("Last-Modified", stat.mtime.toUTCString());
+    fs.createReadStream("", { fd }).pipe(res);
   };
 }
 

@@ -54,6 +54,8 @@
   --on-fit-great: #ffffff;
   --on-signal: #ffffff;
   --ink-hover: #0d2129;
+  --error-hover: #7f1616;
+  --flash-ring: rgba(20, 48, 58, 0.45);
   --on-ink-2: rgba(238, 241, 238, 0.78);
   --switch-off: #c3cecc;
   --seg-divider: rgba(20, 48, 58, 0.22);
@@ -127,7 +129,9 @@
     --fit-mixed: #dba54a;
 
     --score-low: rgba(154, 168, 173, 0.28);
-    --score-high: rgba(61, 170, 112, 0.92);
+    /* The score raster is painted in the worker with the light meadow green, so the
+       legend keeps that colour too rather than the brighter --fit-great. */
+    --score-high: rgba(31, 122, 77, 0.92);
 
     --band-3: #8cbcf2;
     --band-2: #4f88c8;
@@ -141,6 +145,8 @@
     --on-fit: #0e1a1e;
     --on-fit-great: #0e1a1e;
     --ink-hover: #ffffff;
+    --error-hover: #f4978e;
+    --flash-ring: rgba(226, 234, 231, 0.55);
     --on-ink-2: rgba(14, 26, 30, 0.72);
     --switch-off: #3b5157;
     --seg-divider: rgba(226, 234, 231, 0.16);
@@ -2206,7 +2212,7 @@ body.setup-open .loading-toast:not(.error) {
 }
 
 .reset-btn-danger:hover {
-  background: #7f1616;
+  background: var(--error-hover);
 }
 
 .reset-btn-danger:focus-visible {
@@ -2665,10 +2671,10 @@ body.setup-open .loading-toast:not(.error) {
 
   @keyframes flash {
     0% {
-      box-shadow: 0 0 0 3px rgba(var(--shade), 0.45);
+      box-shadow: 0 0 0 3px var(--flash-ring);
     }
     100% {
-      box-shadow: 0 0 0 3px rgba(var(--shade), 0);
+      box-shadow: 0 0 0 3px transparent;
     }
   }
 

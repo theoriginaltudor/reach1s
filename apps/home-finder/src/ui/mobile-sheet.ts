@@ -33,8 +33,6 @@ export class MobileSheet {
   private editing = false;
   /** Set when a drag ends on the handle, so the click that follows doesn't also toggle. */
   private swallowClick = false;
-  /** Collapsed sheet height, measured each time it opens; a drag from open closes to it. */
-  private collapsedHeight = 0;
 
   constructor(
     private readonly els: MobileSheetElements,
@@ -75,7 +73,7 @@ export class MobileSheet {
   }
 
   setExpanded(expanded: boolean): void {
-    if (expanded && !this.isExpanded()) this.collapsedHeight = this.els.hud.getBoundingClientRect().height;
+    if (!this.els.hud.classList.contains("sheet-dragging")) this.cancelSettle();
     this.els.hud.classList.toggle("expanded", expanded);
     this.els.toggleBtn.setAttribute("aria-expanded", String(expanded));
     this.els.chevron.textContent = expanded ? "Map" : "List";
@@ -100,6 +98,7 @@ export class MobileSheet {
     let lastY = 0;
     let lastT = 0;
     let velocity = 0;
+    let swallowTimer = 0;
 
     const reduceMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const setOffset = (px: number) => {
@@ -107,12 +106,31 @@ export class MobileSheet {
       hud.style.transform = offset > 0 ? `translateY(${offset}px)` : "";
     };
 
+    /**
+     * Height the sheet has when collapsed, worked out from what stays visible then
+     * (handle, query chips if shown, padding), so it's right in either app mode
+     * without collapsing the sheet (which would reset the list's scroll).
+     */
+    const collapsedHeight = (): number => {
+      const cs = getComputedStyle(hud);
+      const gap = parseFloat(cs.rowGap) || 0;
+      let h = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom) + parseFloat(cs.borderTopWidth);
+      let shown = 0;
+      for (const el of Array.from(hud.children) as HTMLElement[]) {
+        if (el.classList.contains("hud-collapsible") || el.getClientRects().length === 0) continue;
+        h += el.getBoundingClientRect().height;
+        shown++;
+      }
+      return h + gap * Math.max(0, shown - 1);
+    };
+
     const beginDrag = () => {
+      this.cancelSettle();
       dragging = true;
       wasExpanded = this.isExpanded();
       hud.classList.add("sheet-dragging");
       if (!wasExpanded) this.setExpanded(true);
-      travel = Math.max(0, hud.getBoundingClientRect().height - this.collapsedHeight);
+      travel = Math.max(0, hud.getBoundingClientRect().height - collapsedHeight());
       setOffset(wasExpanded ? 0 : travel);
     };
 
@@ -120,8 +138,7 @@ export class MobileSheet {
       hud.classList.remove("sheet-dragging");
       const target = open ? 0 : travel;
       const finish = () => {
-        hud.classList.remove("sheet-settling");
-        hud.style.transform = "";
+        this.cancelSettle();
         if (!open) this.setExpanded(false);
       };
       if (reduceMotion() || Math.abs(target - offset) < 1) {
@@ -130,9 +147,9 @@ export class MobileSheet {
       }
       hud.classList.add("sheet-settling");
       // Next frame, so the transition starts from the current drag position.
-      requestAnimationFrame(() => {
+      this.settleRaf = requestAnimationFrame(() => {
         hud.style.transform = target > 0 ? `translateY(${target}px)` : "translateY(0)";
-        window.setTimeout(finish, SETTLE_MS);
+        this.settleTimer = window.setTimeout(finish, SETTLE_MS);
       });
     };
 
@@ -150,37 +167,58 @@ export class MobileSheet {
       if (ev.pointerId !== pointerId) return;
       const dy = ev.clientY - startY;
       if (!dragging) {
-        if (Math.abs(dy) < DRAG_SLOP_PX) return;
+        // Only start in a direction the sheet can move: up when closed, down when open.
+        const open = this.isExpanded();
+        if (open ? dy < DRAG_SLOP_PX : dy > -DRAG_SLOP_PX) return;
         try {
           toggleBtn.setPointerCapture(ev.pointerId);
         } catch {
-          // Pointer already gone; the drag still works while it stays over the handle.
+          // Pointer already gone; window listeners below still end the drag.
         }
         beginDrag();
       }
       const dt = ev.timeStamp - lastT;
-      if (dt > 0) velocity = (ev.clientY - lastY) / dt;
+      if (dt > 0) velocity = 0.6 * ((ev.clientY - lastY) / dt) + 0.4 * velocity;
       lastY = ev.clientY;
       lastT = ev.timeStamp;
       setOffset((wasExpanded ? 0 : travel) + dy);
     });
 
+    // On window, so a release anywhere (even off the handle, without capture) ends it.
     const end = (ev: PointerEvent) => {
       if (ev.pointerId !== pointerId) return;
       pointerId = null;
       if (!dragging) return;
       dragging = false;
-      this.swallowClick = true;
-      // A click may not follow (e.g. on cancel); don't let the flag eat a later tap.
-      window.setTimeout(() => (this.swallowClick = false), 400);
+      if (ev.type === "pointerup") {
+        // A click follows pointerup on the handle (on touch, a task or two later); it
+        // must not also toggle. The click handler clears the flag; the timer only
+        // covers a release off the handle, where no click comes.
+        this.swallowClick = true;
+        window.clearTimeout(swallowTimer);
+        swallowTimer = window.setTimeout(() => (this.swallowClick = false), 350);
+      }
+      // A finger that stopped before lifting has no fling.
+      const v = ev.timeStamp - lastT > 80 ? 0 : velocity;
       const moved = wasExpanded ? offset : travel - offset;
-      const fling = wasExpanded ? velocity > FLING_PX_PER_MS : velocity < -FLING_PX_PER_MS;
-      const flingBack = wasExpanded ? velocity < -FLING_PX_PER_MS : velocity > FLING_PX_PER_MS;
+      const fling = wasExpanded ? v > FLING_PX_PER_MS : v < -FLING_PX_PER_MS;
+      const flingBack = wasExpanded ? v < -FLING_PX_PER_MS : v > FLING_PX_PER_MS;
       const switchState = !flingBack && (fling || moved > travel * SNAP_SHARE);
       settle(wasExpanded ? !switchState : switchState);
     };
-    toggleBtn.addEventListener("pointerup", end);
-    toggleBtn.addEventListener("pointercancel", end);
+    window.addEventListener("pointerup", end);
+    window.addEventListener("pointercancel", end);
+  }
+
+  private settleRaf = 0;
+  private settleTimer = 0;
+
+  /** Stops a settle animation in flight and clears the drag offset. */
+  private cancelSettle(): void {
+    cancelAnimationFrame(this.settleRaf);
+    window.clearTimeout(this.settleTimer);
+    this.els.hud.classList.remove("sheet-settling");
+    this.els.hud.style.transform = "";
   }
 
   /** Shows the search controls above the results and scrolls to `target`. */

@@ -163,14 +163,15 @@ export class HomeFinderMapView {
     };
     this.markers[this.currentMode].addTo(this.map);
 
-    this.map.on("load", () => this.onStyleReady());
+    // One handler for the first style and every theme swap: a swap tears down the
+    // overlays, and this re-adds them. Fires again whenever a style finishes loading.
+    this.map.on("style.load", () => this.onStyleReady());
     this.bindLayerEvents();
 
     // Follow the device's light/dark setting live: swap the basemap, then rebuild the
     // overlays with the other theme's tokens and the data they last held.
     window.matchMedia(DARK_QUERY).addEventListener("change", () => {
       this.loaded = false;
-      this.map.once("style.load", () => this.onStyleReady());
       this.map.setStyle(prefersDark() ? BASEMAP.dark : BASEMAP.light, { diff: false });
     });
 
