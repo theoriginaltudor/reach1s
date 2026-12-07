@@ -5,7 +5,7 @@ universe: live
 status: verified
 verified: 2026-12-07 @ 3b72c1d
 entity: apps/home-finder/src/storage.ts
-description: What Home Finder keeps in localStorage (filters, mode, map camera, saved homes) and how it is validated and migrated
+description: What Home Finder keeps in localStorage (filters, map camera, saved homes) and how it is validated and migrated
 ---
 
 # Persisted state
