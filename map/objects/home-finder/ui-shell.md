@@ -3,7 +3,7 @@ type: object
 cluster: home-finder
 universe: live
 status: verified
-verified: 2026-12-07 @ 3b72c1d
+verified: 2026-12-07 @ 11b5269
 entity: apps/home-finder/src/main.ts
 description: main.ts as the composition root plus the ui/ render modules, tokens in style.css, and the mobile sheet
 ---
@@ -36,7 +36,7 @@ On open, a saved camera keeps its centre but never opens closer than the overvie
 | `map-view.ts` | MapLibre wrapper: layers, markers, popups; reads CSS tokens for paint |
 | `style.css` | tokens at the top, then components, then `@media (max-width: 720px)` |
 
-Citations: `apps/home-finder/src/main.ts:205`, `apps/home-finder/src/main.ts:493`, `apps/home-finder/src/main.ts:705`, `apps/home-finder/src/main.ts:719`, `apps/home-finder/src/main.ts:735`, `apps/home-finder/src/main.ts:596`, `apps/home-finder/src/ui/home-list.ts:45`, `apps/home-finder/src/ui/mobile-sheet.ts:26`, `apps/home-finder/src/map-view.ts:94`, `apps/home-finder/src/map-view.ts:154`
+Citations: `apps/home-finder/src/main.ts:205`, `apps/home-finder/src/main.ts:493`, `apps/home-finder/src/main.ts:712`, `apps/home-finder/src/main.ts:726`, `apps/home-finder/src/main.ts:742`, `apps/home-finder/src/main.ts:599`, `apps/home-finder/src/ui/home-list.ts:45`, `apps/home-finder/src/ui/mobile-sheet.ts:26`, `apps/home-finder/src/map-view.ts:94`, `apps/home-finder/src/map-view.ts:156`
 
 ## Connected to
 

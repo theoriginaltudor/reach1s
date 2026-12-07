@@ -3,7 +3,7 @@ type: object
 cluster: core
 universe: live
 status: verified
-verified: 2026-12-07 @ 3b72c1d
+verified: 2026-12-07 @ 11b5269
 entity: packages/core/src/contour.ts
 description: buildIsochroneContours turns a solve result into GeoJSON travel-time polygons
 ---

@@ -3,7 +3,7 @@ type: object
 cluster: home-finder
 universe: live
 status: verified
-verified: 2026-12-07 @ 3b72c1d
+verified: 2026-12-07 @ 11b5269
 entity: apps/home-finder/src/engine/livability.ts
 description: LivabilityEngine scores every reachable home and map cell for a LivabilityQuery; owns the "dream" count and the relaxed-results fallback
 ---
@@ -21,10 +21,10 @@ One query object carries everything the user can set, so the worker message, per
 - `LivabilityQuery`: work pin, `profile`, `priorities` {schools, parks, hospital, safetyBuffer}, `commuteMode`, `maxCommuteMin`, `maxBudgetDkk`, `homeType`, `minRooms`, `sortBy`, school settings, `steinerOnly`, `minAvoidKm`, `includePrevention`, `savedIds`.
 - `computePerfectSpotSpread(query, edgeCost)` produces the full result. `inspectLocation(...)` produces one `NeighborhoodSnapshot` for a map tap.
 - **`dreamHouseCount` is not "Great fit".** With schools on, a home counts when it has a qualifying school in range and is outside the watch-list buffer, whatever its score. Without schools it means score ≥ 75. The UI copy in `describeResults` (`apps/home-finder/src/ui/home-list.ts:45`) depends on this difference.
-- The score raster colour comes from `scoreToRgba` (`apps/home-finder/src/engine/livability.ts:409`): a single-hue, colour-blind-safe scale from a faint slate wash to deep meadow, with alpha rising with score.
+- The score raster colour comes from `scoreToRgba` (`apps/home-finder/src/engine/livability.ts:411`): a single-hue, colour-blind-safe scale from a faint slate wash to deep meadow, with alpha rising with score.
 - If fewer than 3 homes match (or, with schools on, none counts toward `dreamHouseCount`), the engine relaxes rooms, then other limits, and sets `relaxedNote`, which the list shows as a banner.
 
-Citations: `apps/home-finder/src/engine/livability.ts:161`, `apps/home-finder/src/engine/livability.ts:208`, `apps/home-finder/src/engine/livability.ts:231`, `apps/home-finder/src/engine/livability.ts:308`, `apps/home-finder/src/engine/livability.ts:449`, `apps/home-finder/src/engine/livability.ts:634`, `apps/home-finder/src/engine/livability.ts:1184`, `apps/home-finder/src/engine/livability.ts:1226`, `apps/home-finder/src/engine/livability.ts:1348`
+Citations: `apps/home-finder/src/engine/livability.ts:161`, `apps/home-finder/src/engine/livability.ts:210`, `apps/home-finder/src/engine/livability.ts:233`, `apps/home-finder/src/engine/livability.ts:310`, `apps/home-finder/src/engine/livability.ts:451`, `apps/home-finder/src/engine/livability.ts:636`, `apps/home-finder/src/engine/livability.ts:1186`, `apps/home-finder/src/engine/livability.ts:1228`, `apps/home-finder/src/engine/livability.ts:1350`
 
 ## Connected to
 

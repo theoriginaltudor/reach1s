@@ -3,7 +3,7 @@ type: object
 cluster: core
 universe: live
 status: verified
-verified: 2026-12-07 @ 3b72c1d
+verified: 2026-12-07 @ 11b5269
 entity: packages/core/src/solver.ts
 description: ReachSolver, the allocation-free multi-source Dijkstra behind every travel-time number in all three apps
 ---

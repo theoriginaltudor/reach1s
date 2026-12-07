@@ -3,7 +3,7 @@ type: object
 cluster: home-finder
 universe: live
 status: verified
-verified: 2026-12-07 @ 3b72c1d
+verified: 2026-12-07 @ 11b5269
 entity: apps/home-finder/src/worker.ts
 description: The typed message contract between main.ts and the Home Finder web worker (init, livability-*, nearby-schools)
 ---
@@ -23,9 +23,9 @@ The graph and engines take hundreds of MB and seconds to load, so they stay off 
 | `init` (8 data URLs) | `progress`*, then `ready` or `error` | fetch and parse all datasets, build engines |
 | `livability-spread` | `livability-spread` | full Home Finder result for the work pin |
 | `livability-inspect` | `livability-inspect` | neighborhood snapshot for a map tap |
-| `nearby-schools` | `nearby-schools` | schools within the kid's walk/bike limit of an open house or neighborhood popup; the reply fills that popup if it is still open |
+| `nearby-schools` | `nearby-schools` | schools within the kid's walk/bike limit of an open house or neighborhood popup, from its RCH1 node (`HouseRecord.u` or `NeighborhoodSnapshot.node`, the node the score reads); the reply fills that popup, with the settings it was asked with, if it is still open |
 
-Citations: `apps/home-finder/src/worker.ts:32`, `apps/home-finder/src/worker.ts:71`, `apps/home-finder/src/worker.ts:117`, `apps/home-finder/src/worker.ts:172`, `apps/home-finder/src/worker.ts:226`, `apps/home-finder/src/worker.ts:246`, `apps/home-finder/src/worker.ts:265`, `apps/home-finder/src/pin-gate.ts:11`, `apps/home-finder/src/main.ts:567`, `apps/home-finder/src/main.ts:596`, `apps/home-finder/src/main.ts:887`
+Citations: `apps/home-finder/src/worker.ts:32`, `apps/home-finder/src/worker.ts:71`, `apps/home-finder/src/worker.ts:117`, `apps/home-finder/src/worker.ts:172`, `apps/home-finder/src/worker.ts:226`, `apps/home-finder/src/worker.ts:245`, `apps/home-finder/src/worker.ts:264`, `apps/home-finder/src/pin-gate.ts:11`, `apps/home-finder/src/main.ts:567`, `apps/home-finder/src/main.ts:599`, `apps/home-finder/src/main.ts:894`
 
 ## Connected to
 

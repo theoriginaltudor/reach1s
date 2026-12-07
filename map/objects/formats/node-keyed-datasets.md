@@ -3,7 +3,7 @@ type: object
 cluster: formats
 universe: live
 status: verified
-verified: 2026-12-07 @ 3b72c1d
+verified: 2026-12-07 @ 11b5269
 entity: tools/build-livability.py
 description: facilities, schools and houses JSON. Points with lat/lon plus a pre-snapped RCH1 node id `u`
 ---
@@ -24,7 +24,7 @@ Snapping 15k houses and 1.2k schools in the worker at startup would add seconds.
 | `data/denmark-schools.json` | `tools/build-schools.py` | `source`, `totalDaySchools`, `steinerCount`, `schools` (1,242) | `SchoolRecord`: STIL id, name `n`, public/private `t`, Steiner `st`, GPA `g`, expected `e`, value-add `ue`, ranks, `u` |
 | `data/denmark-houses.json` | `tools/build-livability.py` | `source`, `totalCount`, `houses` (15,912) | `HouseRecord`: Boligsiden slug `id`, price `p`, `m2`, rooms `r`, type `t` (0 house, 1 townhouse, 2 apartment), address `a`, municipality `k`, `u` |
 
-Citations: `apps/home-finder/src/engine/livability.ts:36`, `apps/home-finder/src/engine/livability.ts:108`, `apps/home-finder/src/engine/schools.ts:18`, `tools/rch.py:8`, `tools/build-livability.py:1`, `tools/build-schools.py:1`
+Citations: `apps/home-finder/src/engine/livability.ts:36`, `apps/home-finder/src/engine/livability.ts:108`, `apps/home-finder/src/engine/schools.ts:17`, `tools/rch.py:8`, `tools/build-livability.py:1`, `tools/build-schools.py:1`
 
 ## Connected to
 

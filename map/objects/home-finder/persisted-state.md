@@ -3,7 +3,7 @@ type: object
 cluster: home-finder
 universe: live
 status: verified
-verified: 2026-12-07 @ 3b72c1d
+verified: 2026-12-07 @ 11b5269
 entity: apps/home-finder/src/storage.ts
 description: What Home Finder keeps in localStorage (filters, map camera, saved homes) and how it is validated and migrated
 ---
