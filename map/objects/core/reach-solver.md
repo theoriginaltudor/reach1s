@@ -3,7 +3,7 @@ type: object
 cluster: core
 universe: live
 status: verified
-verified: 2026-12-06 @ 5db924d
+verified: 2026-12-07 @ 3b72c1d
 entity: packages/core/src/solver.ts
 description: ReachSolver, the allocation-free multi-source Dijkstra behind every travel-time number in all three apps
 ---
@@ -21,7 +21,7 @@ Queries rerun on every pin drag, so the solver allocates its typed arrays once p
 - `solve(sources, {maxTimeSec, edgeCost, baselineDist, blockedEdges, algorithm})` returns `ReachResult`: `settledNodes` (sorted by cost), shared `dist` / `visitedGen` buffers, `generation`, `costUnitScale`.
 - `solveNearestSource(...)` returns per-node time to, and index of, the nearest source.
 - `snapshotBaseline()` copies the distance field out for delta queries.
-- **Caveat:** `ReachResult.dist` and `visitedGen` are the solver's own buffers. The next `solve` on the same instance overwrites them. That's why engines keep one solver per purpose (for example `zoneSolver` and `homeSolver` in `SchoolReachEngine`).
+- **Caveat:** `ReachResult.dist` and `visitedGen` are the solver's own buffers. The next `solve` on the same instance overwrites them. So an engine either keeps one solver per purpose or reads a result before its next solve, as `SchoolReachEngine.nearbySchools` does. `solveNearestSource` returns fresh arrays, so those are safe to cache.
 
 Citations: `packages/core/src/solver.ts:15`, `packages/core/src/solver.ts:32`, `packages/core/src/solver.ts:63`, `packages/core/src/solver.ts:66`, `packages/core/src/solver.ts:120`, `packages/core/src/solver.ts:154`, `packages/core/src/solver.ts:171`
 

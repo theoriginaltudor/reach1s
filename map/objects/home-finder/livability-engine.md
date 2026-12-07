@@ -3,7 +3,7 @@ type: object
 cluster: home-finder
 universe: live
 status: verified
-verified: 2026-12-06 @ 5db924d
+verified: 2026-12-07 @ 3b72c1d
 entity: apps/home-finder/src/engine/livability.ts
 description: LivabilityEngine scores every reachable home and map cell for a LivabilityQuery; owns the "dream" count and the relaxed-results fallback
 ---
@@ -30,7 +30,7 @@ Citations: `apps/home-finder/src/engine/livability.ts:161`, `apps/home-finder/sr
 
 - **joins:** [ReachSolver](../core/reach-solver.md), [traffic model](../core/traffic-model.md), [transit timetable](../formats/rtrn-transit-bin.md) via `TransitEngine`, [node-keyed datasets](../formats/node-keyed-datasets.md), [green proximity](../formats/rgrn-green-bin.md), [area datasets](../formats/area-datasets.md).
 - **owned-by:** [worker protocol](worker-protocol.md) (`livability-spread`, `livability-inspect`).
-- **looks-like-but-is-not:** `SchoolReachEngine` (`engine/schools.ts`), which powers Schools Explorer. Home Finder's school filter goes through `LivabilityEngine`.
+- **looks-like-but-is-not:** `SchoolReachEngine` (`engine/schools.ts`). The engine calls its `computeNodeSchoolField` for the per-node nearest-qualifying-school field. Its `nearbySchools` only fills the popup school list and never touches the score.
 
 ## If you change this
 

@@ -1,7 +1,7 @@
 ---
 type: process
 status: verified
-verified: 2026-12-06 @ 5db924d
+verified: 2026-12-07 @ 3b72c1d
 description: How Home Finder saves settings to localStorage and restores them at boot, including first-run setup and reset
 consumes: [../objects/home-finder/persisted-state.md, ../objects/home-finder/search-profiles.md]
 produces: []
@@ -21,9 +21,9 @@ Phones kill background tabs without unload events, so waiting for unload would l
 
 ## Steps
 
-1. Boot: handle `?reset=1` (clear) and `?setup=1` (force setup), then `loadAppState` and `applyPreferences`. `apps/home-finder/src/main.ts:344`, `apps/home-finder/src/main.ts:351`, `apps/home-finder/src/main.ts:313`
-2. On change: `persistAppState` (immediate) or `schedulePersistAppState` (debounced, for sliders and map moves). `apps/home-finder/src/main.ts:438`, `apps/home-finder/src/main.ts:448`
-3. On hide: `flushPendingPersist`. `apps/home-finder/src/main.ts:466`, `apps/home-finder/src/main.ts:476`
+1. Boot: handle `?reset=1` (clear) and `?setup=1` (force setup), then `loadAppState` and `applyPreferences`. `apps/home-finder/src/main.ts:299`, `apps/home-finder/src/main.ts:306`, `apps/home-finder/src/main.ts:268`
+2. On change: `persistAppState` (immediate) or `schedulePersistAppState` (debounced, for sliders and map moves). `apps/home-finder/src/main.ts:377`, `apps/home-finder/src/main.ts:387`
+3. On hide: `flushPendingPersist`. `apps/home-finder/src/main.ts:405`, `apps/home-finder/src/main.ts:415`
 4. Reset: tapping the brand 5 times opens the confirm dialog, which calls `clearAppStorage` and reloads.
 
 ## If you change this

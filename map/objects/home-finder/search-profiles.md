@@ -3,7 +3,7 @@ type: object
 cluster: home-finder
 universe: live
 status: verified
-verified: 2026-12-06 @ 5db924d
+verified: 2026-12-07 @ 3b72c1d
 entity: apps/home-finder/src/setup.ts
 description: Five life-stage presets (Single, With partner, With kids, Older couple, Older living alone) that seed every query default
 ---
@@ -31,7 +31,7 @@ Citations: `apps/home-finder/src/setup.ts:11`, `apps/home-finder/src/setup.ts:10
 ## If you change this
 
 - **Hits:** renaming a profile id breaks saved state on users' phones (`storage.ts` validation drops unknown ids and falls back to defaults). Adding a profile needs a preset, an icon in the modal, and checks in `resolveScoringConfig`.
-- **Does not hit:** Schools Explorer.
+- **Does not hit:** `SchoolReachEngine` internals.
 
 ## Surfaces
 

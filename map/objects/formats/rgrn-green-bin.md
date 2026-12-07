@@ -3,7 +3,7 @@ type: object
 cluster: formats
 universe: live
 status: verified
-verified: 2026-12-06 @ 5db924d
+verified: 2026-12-07 @ 3b72c1d
 entity: tools/osm2green.cpp
 description: denmark-green.bin, per-node walking distance to the nearest playground and park
 ---
@@ -31,7 +31,7 @@ Citations: `tools/osm2green.cpp:3`, `tools/osm2green.cpp:452`, `apps/home-finder
 ## If you change this
 
 - **Hits:** `parseGreenBin` and the green score in `LivabilityEngine`, plus the playground and park chips on home cards and popups.
-- **Does not hit:** Schools Explorer or Emergency.
+- **Does not hit:** the popup school list or Emergency.
 
 ## Surfaces
 
