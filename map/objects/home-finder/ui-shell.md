@@ -3,7 +3,7 @@ type: object
 cluster: home-finder
 universe: live
 status: verified
-verified: 2026-12-06 @ 591b828
+verified: 2026-12-07 @ d9a042a
 entity: apps/home-finder/src/main.ts
 description: main.ts as the composition root plus the ui/ render modules, tokens in style.css, and the mobile sheet
 ---
@@ -29,7 +29,7 @@ On open, a saved camera keeps its centre but never opens closer than the overvie
 | `main.ts` | `spotQuery` state, `setWorkLocation`, `toggleSavedHouse`, `requestSpotSpread`, worker replies, `setAppMode` |
 | `ui/home-list.ts` | `describeResults` (all count copy) and `renderHomeList` |
 | `ui/popups.ts` | house, neighborhood, school and watch-list popups |
-| `ui/mobile-sheet.ts`, `ui/query-chips.ts` | phone sheet: collapsed and expanded states, query chip row, "Edit search" |
+| `ui/mobile-sheet.ts`, `ui/query-chips.ts` | phone sheet: collapsed and expanded states (drag the handle, or tap it), query chip row, "Edit search" |
 | `ui/legend.ts`, `ui/school-list.ts`, `ui/work-search.ts`, `ui/reset-dialog.ts`, `ui/segmented.ts` | smaller controls |
 | `map-view.ts` | MapLibre wrapper: layers, markers, popups; reads CSS tokens for paint |
 | `style.css` | tokens at the top, then components, then `@media (max-width: 720px)` |

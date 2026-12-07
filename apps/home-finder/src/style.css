@@ -2390,6 +2390,21 @@ body.setup-open .loading-toast:not(.error) {
     color: inherit;
     padding: 2px 0 0;
     flex-shrink: 0;
+    /* The handle drags the sheet (mobile-sheet.ts); keep the browser from scrolling. */
+    touch-action: none;
+    cursor: grab;
+  }
+
+  .hud.sheet-dragging {
+    will-change: transform;
+  }
+
+  .hud.sheet-dragging .sheet-handle-btn {
+    cursor: grabbing;
+  }
+
+  .hud.sheet-settling {
+    transition: transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
   }
 
   .sheet-handle-btn:focus-visible {
