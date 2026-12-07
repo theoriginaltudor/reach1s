@@ -17,6 +17,12 @@ export interface MobileSheetElements {
 }
 
 const PHONE_MQ = "(max-width: 720px)";
+/** Finger travel before a press on the handle counts as a drag rather than a tap. */
+const DRAG_SLOP_PX = 6;
+/** Release past this share of the travel, or faster than FLING_PX_PER_MS, to switch state. */
+const SNAP_SHARE = 0.3;
+const FLING_PX_PER_MS = 0.5;
+const SETTLE_MS = 220;
 
 /**
  * Phone shell around the panel: the bottom sheet (collapsed / expanded), the
@@ -25,12 +31,23 @@ const PHONE_MQ = "(max-width: 720px)";
  */
 export class MobileSheet {
   private editing = false;
+  /** Set when a drag ends on the handle, so the click that follows doesn't also toggle. */
+  private swallowClick = false;
+  /** Collapsed sheet height, measured each time it opens; a drag from open closes to it. */
+  private collapsedHeight = 0;
 
   constructor(
     private readonly els: MobileSheetElements,
     private readonly onEditingChange: () => void,
   ) {
-    els.toggleBtn.addEventListener("click", () => this.setExpanded(!this.isExpanded()));
+    els.toggleBtn.addEventListener("click", () => {
+      if (this.swallowClick) {
+        this.swallowClick = false;
+        return;
+      }
+      this.setExpanded(!this.isExpanded());
+    });
+    this.bindDrag();
     els.chips.addEventListener("click", (ev) => {
       const chip = (ev.target as HTMLElement).closest<HTMLButtonElement>(".query-chip");
       const target = chip?.dataset.target as QueryChipTarget | undefined;
@@ -58,10 +75,112 @@ export class MobileSheet {
   }
 
   setExpanded(expanded: boolean): void {
+    if (expanded && !this.isExpanded()) this.collapsedHeight = this.els.hud.getBoundingClientRect().height;
     this.els.hud.classList.toggle("expanded", expanded);
     this.els.toggleBtn.setAttribute("aria-expanded", String(expanded));
     this.els.chevron.textContent = expanded ? "Map" : "List";
     if (!expanded && this.editing) this.setEditing(false);
+  }
+
+  /**
+   * Drag the handle to open or close the sheet. The sheet follows the finger: when
+   * opening, it expands at once and is pushed down by the height it gained, so it
+   * starts exactly where the collapsed sheet was. On release it settles open or
+   * closed by distance and speed. Tapping the handle still toggles.
+   */
+  private bindDrag(): void {
+    const { hud, toggleBtn } = this.els;
+    let pointerId: number | null = null;
+    let startY = 0;
+    let dragging = false;
+    let wasExpanded = false;
+    /** Height difference between expanded and collapsed: the drag's full travel. */
+    let travel = 0;
+    let offset = 0;
+    let lastY = 0;
+    let lastT = 0;
+    let velocity = 0;
+
+    const reduceMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const setOffset = (px: number) => {
+      offset = Math.max(0, Math.min(travel, px));
+      hud.style.transform = offset > 0 ? `translateY(${offset}px)` : "";
+    };
+
+    const beginDrag = () => {
+      dragging = true;
+      wasExpanded = this.isExpanded();
+      hud.classList.add("sheet-dragging");
+      if (!wasExpanded) this.setExpanded(true);
+      travel = Math.max(0, hud.getBoundingClientRect().height - this.collapsedHeight);
+      setOffset(wasExpanded ? 0 : travel);
+    };
+
+    const settle = (open: boolean) => {
+      hud.classList.remove("sheet-dragging");
+      const target = open ? 0 : travel;
+      const finish = () => {
+        hud.classList.remove("sheet-settling");
+        hud.style.transform = "";
+        if (!open) this.setExpanded(false);
+      };
+      if (reduceMotion() || Math.abs(target - offset) < 1) {
+        finish();
+        return;
+      }
+      hud.classList.add("sheet-settling");
+      // Next frame, so the transition starts from the current drag position.
+      requestAnimationFrame(() => {
+        hud.style.transform = target > 0 ? `translateY(${target}px)` : "translateY(0)";
+        window.setTimeout(finish, SETTLE_MS);
+      });
+    };
+
+    toggleBtn.addEventListener("pointerdown", (ev) => {
+      if (!window.matchMedia(PHONE_MQ).matches || pointerId !== null) return;
+      if (ev.pointerType === "mouse" && ev.button !== 0) return;
+      pointerId = ev.pointerId;
+      startY = lastY = ev.clientY;
+      lastT = ev.timeStamp;
+      velocity = 0;
+      dragging = false;
+    });
+
+    toggleBtn.addEventListener("pointermove", (ev) => {
+      if (ev.pointerId !== pointerId) return;
+      const dy = ev.clientY - startY;
+      if (!dragging) {
+        if (Math.abs(dy) < DRAG_SLOP_PX) return;
+        try {
+          toggleBtn.setPointerCapture(ev.pointerId);
+        } catch {
+          // Pointer already gone; the drag still works while it stays over the handle.
+        }
+        beginDrag();
+      }
+      const dt = ev.timeStamp - lastT;
+      if (dt > 0) velocity = (ev.clientY - lastY) / dt;
+      lastY = ev.clientY;
+      lastT = ev.timeStamp;
+      setOffset((wasExpanded ? 0 : travel) + dy);
+    });
+
+    const end = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      pointerId = null;
+      if (!dragging) return;
+      dragging = false;
+      this.swallowClick = true;
+      // A click may not follow (e.g. on cancel); don't let the flag eat a later tap.
+      window.setTimeout(() => (this.swallowClick = false), 400);
+      const moved = wasExpanded ? offset : travel - offset;
+      const fling = wasExpanded ? velocity > FLING_PX_PER_MS : velocity < -FLING_PX_PER_MS;
+      const flingBack = wasExpanded ? velocity < -FLING_PX_PER_MS : velocity > FLING_PX_PER_MS;
+      const switchState = !flingBack && (fling || moved > travel * SNAP_SHARE);
+      settle(wasExpanded ? !switchState : switchState);
+    };
+    toggleBtn.addEventListener("pointerup", end);
+    toggleBtn.addEventListener("pointercancel", end);
   }
 
   /** Shows the search controls above the results and scrolls to `target`. */
