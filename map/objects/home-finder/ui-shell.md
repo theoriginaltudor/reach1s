@@ -3,7 +3,7 @@ type: object
 cluster: home-finder
 universe: live
 status: verified
-verified: 2026-12-07 @ 7221039
+verified: 2026-12-07 @ 26b61c1
 entity: apps/home-finder/src/main.ts
 description: main.ts as the composition root plus the ui/ render modules, tokens in style.css, and the mobile sheet
 ---
