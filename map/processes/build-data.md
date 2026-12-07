@@ -1,7 +1,7 @@
 ---
 type: process
 status: verified
-verified: 2026-12-06 @ 5db924d
+verified: 2026-12-07 @ 961d9a4
 description: Rebuild every file in data/ from OSM, GTFS and government sources, graph first
 consumes: []
 produces: [../objects/formats/rch1-road-graph.md, ../objects/formats/node-keyed-datasets.md, ../objects/formats/rgrn-green-bin.md, ../objects/formats/rtrn-transit-bin.md, ../objects/formats/area-datasets.md]
