@@ -22,7 +22,7 @@ Browser-only road, transit and bike reachability for Denmark: a shared engine (`
 | changing any code | [map/effects/CONTEXT.md](map/effects/CONTEXT.md), then the cards it names | `npm run build` passes |
 | asking "what is X" | [map/AGENTS.md](map/AGENTS.md) | the card's `See` link lands on source |
 | rebuilding data | [map/processes/build-data.md](map/processes/build-data.md) | the verify scripts pass |
-| running an app | `npm run dev:<reach\|emergency\|home-finder>`; add `-- --host 0.0.0.0` to test from a phone | the page loads with data |
+| running an app | `npm run dev:<reach\|emergency\|home-finder>`; add `-- --host 0.0.0.0` to test from a phone. Home Finder's server also refreshes the house listings nightly (`HOUSES_REFRESH=0` turns it off) | the page loads with data |
 | shipping an app | `npm run stage:<emergency\|home-finder>` | `apps/<app>/dist/data/` holds its files |
 
 ## Rules

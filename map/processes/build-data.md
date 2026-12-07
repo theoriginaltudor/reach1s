@@ -27,7 +27,7 @@ All commands run from the repo root. The step is the command.
 2. `tools/osm2m2` builds `denmark-facilities.json` and `denmark-pop.bin`. `tools/build-denmark.sh:40`
 3. `tools/osm2green` builds `denmark-green.bin`. `tools/build-denmark.sh:49`
 4. `python3 tools/build-schools.py` builds `denmark-schools.json`. `tools/build-denmark.sh:54`
-5. `python3 tools/build-livability.py` builds the houses, income and watch-list files. `tools/build-denmark.sh:59`
+5. `python3 tools/build-livability.py` builds the houses, income and watch-list files. `tools/build-denmark.sh:59` With `--houses-only` (`npm run data:houses`) it rebuilds only the listings, which is safe while `denmark-car.bin` is unchanged. The Home Finder dev server runs this nightly; see [serve-and-stage-data](serve-and-stage-data.md).
 6. `python3 tools/gtfs2transit.py` builds `denmark-transit.bin`. `tools/build-denmark.sh:64`
 7. Check: `npm run verify:accuracy` and `npm run verify:transit`, then `npm run bench:spot` for a smoke test of Home Finder.
 

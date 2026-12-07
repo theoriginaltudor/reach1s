@@ -23,7 +23,8 @@ Three apps share ~600 MB of `data/`, but each needs only a subset. Listing the f
 
 1. Dev and preview: middleware on `/data`. `scripts/vite-data-plugin.ts:30`
 2. Stage: `npm run stage:<app>` sets `COPY_DATA=1`, and `closeBundle` copies each listed file. `scripts/vite-data-plugin.ts:36`
-3. The app builds URLs from `import.meta.env.VITE_DATA_BASE_URL ?? "/data"` (for example `apps/home-finder/src/main.ts`).
+3. Home Finder only: `housesRefreshPlugin` re-runs `tools/build-livability.py --houses-only` at server start (if the listings are over 20 h old) and every night at 03:00. The file is swapped atomically, so `/data` never serves half a file. Turn it off with `HOUSES_REFRESH=0`. `scripts/vite-houses-refresh.ts:25`
+4. The app builds URLs from `import.meta.env.VITE_DATA_BASE_URL ?? "/data"` (for example `apps/home-finder/src/main.ts`).
 
 ## If you change this
 
@@ -36,6 +37,7 @@ Three apps share ~600 MB of `data/`, but each needs only a subset. Listing the f
 |---|---|
 | `apps/*/vite.config.ts` | lists files |
 | `scripts/vite-data-plugin.ts` | serves and copies |
+| `scripts/vite-houses-refresh.ts` | refreshes the Boligsiden listings on a schedule |
 
 ## See
 

@@ -36,7 +36,7 @@ Citations: `apps/home-finder/src/engine/livability.ts:36`, `apps/home-finder/src
 
 - **Hits:** the matching TypeScript interface (`HouseRecord`, `SchoolRecord`, `HospitalPoint`), the Home Finder worker that fetches them, and `scripts/benchmark-livability.ts` / `benchmark-schools.ts` / `benchmark-m2.ts`. The Emergency app reads `denmark-facilities.json` too.
 - **Does not hit:** the RCH1 format itself.
-- **Goes stale on its own:** the houses file is a snapshot of Boligsiden listings at build time, so listings disappear and prices change. Re-run `npm run data:livability` to refresh it.
+- **Goes stale on its own:** the houses file is a snapshot of Boligsiden listings. While a Home Finder dev or preview server runs, `scripts/vite-houses-refresh.ts` refreshes it at startup if it's over 20 h old, then nightly at 03:00. By hand: `npm run data:houses`. The refresh keeps the old file if the new fetch returns under 60% as many homes. A page that is already open keeps its listings until reload.
 
 ## Surfaces
 

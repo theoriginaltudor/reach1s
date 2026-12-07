@@ -7,9 +7,15 @@ build-livability.py - Build 100% official & live Danish livability datasets for 
                                      Parallelsamfund (5), Udsatte boligområder (2), and key Forebyggelsesområder
   3) data/denmark-houses.json      - Live active houses for sale (villas & terraced houses) across Denmark
                                      from Boligsiden API, pre-snapped to RCH1 road-graph node IDs
+
+  --houses-only rebuilds just (3). The Home Finder dev server runs it nightly
+  (scripts/vite-houses-refresh.ts); `npm run data:houses` runs it by hand.
 """
 
+import argparse
 import concurrent.futures
+import os
+import sys
 import json
 import math
 import urllib.parse
@@ -28,6 +34,9 @@ HOUSES_OUT = DATA_DIR / "denmark-houses.json"
 MUNI_GEOJSON_URL = "https://raw.githubusercontent.com/magnuslarsen/geoJSON-Danish-municipalities/master/municipalities/municipalities.geojson"
 STATBANK_URL = "https://api.statbank.dk/v1/data"
 BOLIGSIDEN_URL = "https://api.boligsiden.dk/search/cases"
+# A refresh that comes back with fewer homes than this share of the current file is
+# treated as a failed fetch (API change, partial outage) and the old file is kept.
+MIN_KEEP_RATIO = 0.6
 
 
 def post_statbank(table: str, variables: list):
@@ -370,22 +379,47 @@ def build_houses_json():
             "u": u,
         })
 
+    previous = _current_house_count()
+    if previous and len(records) < previous * MIN_KEEP_RATIO:
+        print(
+            f"[build-livability] Refusing to replace {HOUSES_OUT.name}: got {len(records):,} homes, "
+            f"the current file has {previous:,}. Keeping the old file.",
+            file=sys.stderr,
+        )
+        sys.exit(2)
+
     out = {
         "source": "Boligsiden live active listings (houses, townhouses & family apartments ≥75m²)",
         "totalCount": len(records),
         "houses": records,
     }
-    HOUSES_OUT.write_text(json.dumps(out, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    # Write next to the target, then swap, so a server reading the file mid-refresh
+    # gets either the old or the new file, never half of one.
+    tmp = HOUSES_OUT.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(out, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    os.replace(tmp, HOUSES_OUT)
     villas = sum(1 for r in records if r["t"] == 0)
     terraced = sum(1 for r in records if r["t"] == 1)
     apts = sum(1 for r in records if r["t"] == 2)
     print(f"[build-livability] Wrote {HOUSES_OUT} ({len(records):,} homes: {villas:,} houses, {terraced:,} townhouses, {apts:,} apts, {HOUSES_OUT.stat().st_size/(1024*1024):.2f} MB)")
 
 
+def _current_house_count() -> int:
+    try:
+        return int(json.loads(HOUSES_OUT.read_text(encoding="utf-8")).get("totalCount", 0))
+    except (OSError, ValueError):
+        return 0
+
+
 def main():
+    parser = argparse.ArgumentParser(description="Build Danish livability datasets for reach1s.")
+    parser.add_argument("--houses-only", action="store_true", help="refresh only data/denmark-houses.json")
+    args = parser.parse_args()
+
     DATA_DIR.mkdir(parents=True, exist_ok=True)
-    build_income_geojson()
-    build_avoid_areas()
+    if not args.houses_only:
+        build_income_geojson()
+        build_avoid_areas()
     build_houses_json()
 
 
