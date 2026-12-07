@@ -505,6 +505,7 @@ export class HomeFinderMapView {
         e: Number(p.e ?? 0),
         ue: Number(p.ue ?? 0),
         sig: Number(p.sig) === 1 ? 1 : 0,
+        ...(Number(p.st) === 1 ? { st: 1 as const } : {}),
         rg: Number(p.rg ?? 0),
         ru: Number(p.ru ?? 0),
         lat,

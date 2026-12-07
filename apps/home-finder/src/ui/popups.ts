@@ -313,7 +313,7 @@ export function buildSchoolPopupHtml(
   travelMode: SchoolTravelMode,
   travelMin?: number,
 ): string {
-  const steiner = school.st === 1;
+  const steiner = school.st === 1 && school.g === 0;
   const kind = steiner
     ? "Rudolf Steiner school"
     : school.t === 0

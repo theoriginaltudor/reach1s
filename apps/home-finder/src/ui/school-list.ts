@@ -34,7 +34,7 @@ export function renderSchoolList(
     btn.type = "button";
     btn.className = item.qualifying ? "school-item qualifying" : "school-item";
     btn.innerHTML = `
-      <span class="school-rank-pill">${steiner ? "" : `#${rankNum}`}</span>
+      ${steiner ? "" : `<span class="school-rank-pill">#${rankNum}</span>`}
       <span class="school-info">
         <span class="school-name-line">
           <span class="school-name">${escapeHtml(s.n)}</span>
