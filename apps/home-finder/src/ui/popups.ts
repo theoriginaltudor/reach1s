@@ -37,6 +37,8 @@ export interface PopupContext {
   steinerOnly: boolean;
   minAvoidKm: number;
   maxCommuteMin: number;
+  /** Listings are loaded; false hides rows built from them. */
+  listings: boolean;
 }
 
 interface DetailRow {
@@ -283,15 +285,17 @@ export function buildNeighborhoodPopup(
     rows.push({ label: "Transit", html: `Weekday AM + PM average${relTag(rel)}` });
   }
   rows.push(...detailRows(snap, ctx));
-  rows.push({
-    label: "Homes nearby",
-    html: snap.localMedianPrice
-      ? parts(
-          `${fmtKrShort(snap.localMedianPrice)} typical`,
-          `<span class="num">${snap.nearbyHomesCount}</span> listings`,
-        )
-      : "Few matching listings right here",
-  });
+  if (ctx.listings) {
+    rows.push({
+      label: "Homes nearby",
+      html: snap.localMedianPrice
+        ? parts(
+            `${fmtKrShort(snap.localMedianPrice)} typical`,
+            `<span class="num">${snap.nearbyHomesCount}</span> listings`,
+          )
+        : "Few matching listings right here",
+    });
+  }
   if (prios.safetyBuffer && snap.muniMedDisp) {
     rows.push({
       label: "Area income",

@@ -84,6 +84,8 @@ export interface InitResponse {
   type: "ready";
   schoolsReady: boolean;
   livabilityReady: boolean;
+  /** False when the listings file is missing, empty or switched off; the map still works. */
+  listingsReady: boolean;
   transitReady: boolean;
   incomeGeojson: IncomeDataset | null;
   avoidAreas: AvoidAreasDataset | null;
@@ -194,13 +196,15 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
       const transitGraph = transitRes ? parseTransitBin(transitRes) : null;
       const transitEngine = transitGraph ? new TransitEngine(graph, activeMobility, transitGraph) : null;
 
+      // Listings are optional: without them the engine still scores the map and taps.
+      const houses = hRes && !hRes.disabled ? hRes.houses : [];
       livabilityEngine =
-        schoolsData && hRes && avRes
+        schoolsData && avRes
           ? new LivabilityEngine(
               graph,
               schoolEngine,
               schoolsData.schools,
-              hRes.houses,
+              houses,
               avRes.areas,
               incRes,
               facRes?.hospitals ?? [],
@@ -214,6 +218,7 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
         type: "ready",
         schoolsReady: Boolean(schoolsData && schoolsData.schools.length > 0),
         livabilityReady: livabilityEngine !== null,
+        listingsReady: houses.length > 0,
         transitReady: transitEngine !== null,
         incomeGeojson: incRes,
         avoidAreas: avRes,

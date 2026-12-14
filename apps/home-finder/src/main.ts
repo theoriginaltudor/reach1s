@@ -152,6 +152,9 @@ const spotSortLabelEl = $("spot-sort-label");
 const spotSortFitOption = $<HTMLOptionElement>("spot-sort-fit-option");
 const spotSortCommuteOption = $<HTMLOptionElement>("spot-sort-commute-option");
 const spotHousesListEl = $("spot-houses-list");
+const spotListingsCreditEl = $("spot-listings-credit");
+const spotSortWrapEl = $("spot-sort-wrap");
+const spotToggleHousesWrapEl = $("spot-toggle-houses-wrap");
 const spotTapTipEl = $("spot-tap-tip");
 
 const spotPrioSchoolsLabelEl = $("spot-prio-schools-label");
@@ -194,6 +197,8 @@ function postWorker(msg: WorkerRequest): void {
 let workerReady = false;
 let schoolsReady = false;
 let livabilityReady = false;
+/** Boligsiden listings loaded. Off when the file is missing or switched off (`npm run data:listings:off`). */
+let listingsAvailable = true;
 let requestSeq = 0;
 
 const initialDefaults = createDefaultsForProfile("family");
@@ -242,6 +247,7 @@ function popupContext(): PopupContext {
     steinerOnly: Boolean(spotQuery.steinerOnly),
     minAvoidKm: spotQuery.minAvoidKm,
     maxCommuteMin: spotQuery.maxCommuteMin,
+    listings: listingsAvailable,
   };
 }
 
@@ -669,15 +675,25 @@ const mapView = new HomeFinderMapView(
 
 function syncMapModeVisibility(): void {
   mapView.syncVisibility({
-    showHouses: spotShowHouses,
+    showHouses: spotShowHouses && listingsAvailable,
     showIncome: spotShowIncome,
     showAvoid: spotShowAvoid,
   });
   renderLegend(mapLegendEl, {
     lowLabel: "Weaker",
     highLabel: "Stronger fit",
-    showHomes: spotShowHouses,
+    showHomes: spotShowHouses && listingsAvailable,
   });
+}
+
+/** Shows or hides everything built on listings: pins toggle, sort, saved filter, credit line. */
+function syncListingsUi(): void {
+  spotToggleHousesWrapEl.hidden = !listingsAvailable;
+  spotSortWrapEl.hidden = !listingsAvailable;
+  spotListingsCreditEl.hidden = !listingsAvailable;
+  spotEditDoneBtn.textContent = listingsAvailable ? "Show homes" : "Show map";
+  if (!listingsAvailable) showSavedOnly = false;
+  syncSavedButton();
 }
 
 function refreshAvoidLayers(): void {
@@ -782,7 +798,7 @@ function syncSavedButton(): void {
     showSavedOnly = false;
     savedFilterCleared = true;
   }
-  spotSavedBtn.hidden = n === 0;
+  spotSavedBtn.hidden = n === 0 || !listingsAvailable;
   spotSavedBtn.textContent = `Saved ${n}`;
   spotSavedBtn.setAttribute("aria-label", `Show only saved homes (${n})`);
   spotSavedBtn.classList.toggle("active", showSavedOnly);
@@ -809,6 +825,11 @@ function renderSpotHouses(
   lastSpotDream = dreamCount;
   lastSpotRelaxedNote = relaxedNote;
   syncSavedButton();
+
+  if (!listingsAvailable) {
+    renderListingsOff();
+    return;
+  }
 
   const prios = activePriorities();
   const senior = isSeniorProfile(activeProfile);
@@ -855,6 +876,27 @@ function renderSpotHouses(
       renderSpotHouses(lastSpotHouses, lastSpotTotal, lastSpotDream);
     },
   });
+}
+
+/** The list area when listings are off: point people to Boligsiden for homes in the areas they find. */
+function renderListingsOff(): void {
+  const title = document.createElement("span");
+  title.className = "homes-title-main";
+  title.textContent = "Homes for sale";
+  spotHousesTitleEl.replaceChildren(title);
+  mobileLatencyEl.textContent = "";
+  sheetSummaryEl.textContent = "Tap the map to check an area";
+
+  const msg = document.createElement("p");
+  msg.className = "listings-off";
+  msg.append("Homes for sale aren't shown here. Find an area that fits on the map, then look for homes there on ");
+  const link = document.createElement("a");
+  link.href = "https://www.boligsiden.dk/";
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+  link.textContent = "Boligsiden ↗";
+  msg.append(link);
+  spotHousesListEl.replaceChildren(msg);
 }
 
 // ---------------------------------------------------------------------------
@@ -906,6 +948,8 @@ worker.onmessage = (event: MessageEvent<WorkerResponse>) => {
     workerReady = true;
     schoolsReady = msg.schoolsReady;
     livabilityReady = msg.livabilityReady;
+    listingsAvailable = msg.listingsReady;
+    syncListingsUi();
     spinner.hidden = true;
     loadingToastEl.hidden = true;
     mobileLatencyEl.textContent = "";

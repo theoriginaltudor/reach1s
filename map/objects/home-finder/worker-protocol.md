@@ -20,7 +20,7 @@ The graph and engines take hundreds of MB and seconds to load, so they stay off 
 
 | Request | Response | Purpose |
 |---|---|---|
-| `init` (8 data URLs) | `progress`*, then `ready` or `error` | fetch and parse all datasets, build engines |
+| `init` (8 data URLs) | `progress`*, then `ready` or `error` | fetch and parse all datasets, build engines. `ready.listingsReady` is false when the houses file is missing, empty or switched off; the engine is still built and scores the map |
 | `livability-spread` | `livability-spread` | full Home Finder result for the work pin |
 | `livability-inspect` | `livability-inspect` | neighborhood snapshot for a map tap |
 | `nearby-schools` | `nearby-schools` | schools within the kid's walk/bike limit of an open house or neighborhood popup, from its RCH1 node (`HouseRecord.u` or `NeighborhoodSnapshot.node`, the node the score reads); the reply fills that popup, with the settings it was asked with, if it is still open |

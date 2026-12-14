@@ -24,6 +24,8 @@
     "data:schools": "python3 tools/build-schools.py",
     "data:livability": "python3 tools/build-livability.py",
     "data:houses": "python3 tools/build-livability.py --houses-only",
+    "data:listings:off": "python3 tools/build-livability.py --listings off",
+    "data:listings:on": "python3 tools/build-livability.py --listings on",
     "data:transit": "python3 tools/gtfs2transit.py",
     "bench": "tsx scripts/benchmark.ts",
     "bench:m2": "tsx scripts/benchmark-m2.ts",

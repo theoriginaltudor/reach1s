@@ -22,6 +22,8 @@ Dark mode follows the device (`prefers-color-scheme`). There is no in-app toggle
 
 There is one mode; the Schools Explorer was removed in 3b72c1d. With schools on, house and neighborhood popups get a Schools row: it says "Finding schools…", then `fillNearbySchools` lists up to five schools within the kid's walk/bike limit, best first, and tags the ones in the search's tier. With "Rudolf Steiner schools only" on (`spotQuery.steinerOnly`), it lists only Steiner schools by travel time, because they are exam-free and have no GPA or rank. That switch also relabels the scoring switch and hides the tier and type fields. The header button (`tools-menu-btn`) opens setup directly; `MobileSheet` moves it into the phone top bar.
 
+Listings carry a visible source credit (`#spot-listings-credit`, "Homes for sale from Boligsiden") under the list, and each house popup links to the home on Boligsiden. When the worker reports `listingsReady: false`, `syncListingsUi` hides the pins toggle, sort, saved filter and credit, the neighborhood popup drops its "Homes nearby" row, and `renderListingsOff` puts a pointer to Boligsiden where the list was.
+
 On open, a saved camera keeps its centre but never opens closer than the overview zoom (9.1 phone, 9.7 desktop for Home Finder).
 
 ## Shape

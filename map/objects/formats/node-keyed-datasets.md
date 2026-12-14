@@ -36,6 +36,7 @@ Citations: `apps/home-finder/src/engine/livability.ts:36`, `apps/home-finder/src
 
 - **Hits:** the matching TypeScript interface (`HouseRecord`, `SchoolRecord`, `HospitalPoint`), the Home Finder worker that fetches them, and `scripts/benchmark-livability.ts` / `benchmark-schools.ts` / `benchmark-m2.ts`. The Emergency app reads `denmark-facilities.json` too.
 - **Does not hit:** the RCH1 format itself.
+- **Can be switched off:** `npm run data:listings:off` replaces the houses file with `{disabled: true, houses: []}`. Every refresh then leaves it alone until `npm run data:listings:on` fetches listings again. Home Finder treats a missing, empty or disabled file the same: it scores the map without listings and hides everything built on them. This is the switch for pulling Boligsiden data off a live site. Set `REACH1S_CONTACT` to add a contact to the Boligsiden User-Agent (`reach1s-home-finder/1.0 (+contact)`).
 - **Goes stale on its own:** the houses file is a snapshot of Boligsiden listings. While a Home Finder dev or preview server runs, `scripts/vite-houses-refresh.ts` refreshes it at startup if it's over 20 h old, then nightly at 03:00. By hand: `npm run data:houses`. The refresh keeps the old file if the new fetch returns under 60% as many homes, fewer than 1,000, or if more than 10% of Boligsiden pages fail. JSON is served with `Cache-Control: no-cache`, so a page reload gets the new listings; a page that is already open keeps its listings until then.
 
 ## Surfaces

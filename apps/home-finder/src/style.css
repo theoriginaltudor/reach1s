@@ -1180,6 +1180,28 @@ button {
   color: var(--ink);
 }
 
+/* Source credit under the list, and the list's stand-in when listings are off. */
+.listings-credit {
+  padding-top: 6px;
+  font-size: var(--t-1);
+  color: var(--ink-3);
+  flex-shrink: 0;
+}
+
+.listings-off {
+  padding: 12px 0;
+  font-size: var(--t-label);
+  color: var(--ink-2);
+  line-height: 1.45;
+}
+
+.listings-credit a,
+.listings-off a {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 /* ==========================================================================
    Map markers
    ========================================================================== */

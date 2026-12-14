@@ -217,7 +217,7 @@
             <div class="drawer-field">
               <span class="field-label">Map layers</span>
               <div class="spot-toggles">
-                <label class="mini-check">
+                <label class="mini-check" id="spot-toggle-houses-wrap">
                   <span>Show home pins</span>
                   <input type="checkbox" role="switch" id="spot-toggle-houses" checked />
                 </label>
@@ -244,7 +244,7 @@
                 Saved 0
               </button>
             </div>
-            <div class="sort-wrap">
+            <div class="sort-wrap" id="spot-sort-wrap">
               <span class="sort-label" id="spot-sort-label" aria-hidden="true">Best fit</span>
               <select class="sort-select" id="spot-sort-select" aria-label="Sort homes">
                 <option value="fit" id="spot-sort-fit-option">Best fit</option>
@@ -254,6 +254,11 @@
             </div>
           </div>
           <div class="homes-list" id="spot-houses-list"></div>
+          <p class="listings-credit" id="spot-listings-credit">
+            Homes for sale from
+            <a href="https://www.boligsiden.dk/" target="_blank" rel="noopener noreferrer">Boligsiden</a>.
+            Open a home to see the full listing there.
+          </p>
           <p class="tap-tip" id="spot-tap-tip">Tap the map to check any neighborhood. Drag the red <strong>W</strong> pin to move work.</p>
         </div>
       </div>

@@ -140,6 +140,8 @@ export interface HousesDataset {
   source: string;
   totalCount: number;
   houses: HouseRecord[];
+  /** Set by `npm run data:listings:off`: listings are switched off and `houses` is empty. */
+  disabled?: boolean;
 }
 
 export type FitLabel = "Great fit" | "Good fit" | "Mixed";
@@ -1228,7 +1230,8 @@ export class LivabilityEngine {
     const needsFallback = cfg.priorities.schools
       ? candidates.length < 3 || dreamHouseCount === 0
       : candidates.length < 3;
-    if (needsFallback) {
+    // With listings switched off there is nothing to relax towards; skip the extra solves.
+    if (needsFallback && this.houses.length > 0) {
       // Step 1: Relax rooms & size first (keep commute & homeType & budget)
       if (query.minRooms > 0) {
         const relaxedRooms = Math.max(0, query.minRooms - 1);

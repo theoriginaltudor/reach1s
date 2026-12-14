@@ -10,6 +10,14 @@ build-livability.py - Build 100% official & live Danish livability datasets for 
 
   --houses-only rebuilds just (3). The Home Finder dev server runs it nightly
   (scripts/vite-houses-refresh.ts); `npm run data:houses` runs it by hand.
+
+  --listings off replaces (3) with an empty file marked "disabled": the app then
+  shows the map without listings, and every later refresh leaves the file alone.
+  --listings on fetches fresh listings and ends that. This is the switch to pull
+  Boligsiden data off a live site quickly (npm run data:listings:off / :on).
+
+  Set REACH1S_CONTACT (a URL or email) to put a contact in the Boligsiden
+  User-Agent, so they can reach whoever runs the fetch.
 """
 
 import argparse
@@ -42,6 +50,13 @@ MIN_KEEP_RATIO = 0.6
 MIN_HOUSES = 1000
 # Abort instead of writing a partial snapshot when more than this share of pages fail.
 MAX_FAILED_PAGE_SHARE = 0.1
+HOUSES_SOURCE = "Boligsiden live active listings (houses, townhouses & family apartments ≥75m²)"
+BOLIGSIDEN_UA = "reach1s-home-finder/1.0"
+
+
+def boligsiden_user_agent() -> str:
+    contact = os.environ.get("REACH1S_CONTACT", "").strip()
+    return f"{BOLIGSIDEN_UA} (+{contact})" if contact else BOLIGSIDEN_UA
 
 
 def post_statbank(table: str, variables: list):
@@ -300,12 +315,17 @@ def fetch_boligsiden_page(address_types: str, page: int, per_page: int = 500, ex
         q.update(extra)
     params = urllib.parse.urlencode(q)
     url = f"{BOLIGSIDEN_URL}?{params}"
-    req = urllib.request.Request(url, headers={"User-Agent": "reach1s/1.0", "Accept": "application/json"})
+    req = urllib.request.Request(url, headers={"User-Agent": boligsiden_user_agent(), "Accept": "application/json"})
     with urllib.request.urlopen(req, timeout=20) as r:
         return json.loads(r.read().decode("utf-8"))
 
 
 def build_houses_json():
+    if not os.environ.get("REACH1S_CONTACT", "").strip():
+        print(
+            "[build-livability] Note: REACH1S_CONTACT is not set, so the Boligsiden User-Agent carries no contact.",
+            file=sys.stderr,
+        )
     print("[build-livability] Fetching live active houses & family apartments (≥75m²) from Boligsiden API...")
     first_h = fetch_boligsiden_page("villa,terraced house", 1, 500)
     total_h = int(first_h.get("totalHits", 0))
@@ -402,11 +422,14 @@ def build_houses_json():
         )
         sys.exit(2)
 
-    out = {
-        "source": "Boligsiden live active listings (houses, townhouses & family apartments ≥75m²)",
-        "totalCount": len(records),
-        "houses": records,
-    }
+    _write_houses({"source": HOUSES_SOURCE, "totalCount": len(records), "houses": records})
+    villas = sum(1 for r in records if r["t"] == 0)
+    terraced = sum(1 for r in records if r["t"] == 1)
+    apts = sum(1 for r in records if r["t"] == 2)
+    print(f"[build-livability] Wrote {HOUSES_OUT} ({len(records):,} homes: {villas:,} houses, {terraced:,} townhouses, {apts:,} apts, {HOUSES_OUT.stat().st_size/(1024*1024):.2f} MB)")
+
+
+def _write_houses(out: dict) -> None:
     # Write next to the target, then swap, so a server reading the file mid-refresh
     # gets either the old or the new file, never half of one.
     # A unique temp name, so two refreshes running at once can't write the same file.
@@ -418,28 +441,58 @@ def build_houses_json():
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise
-    villas = sum(1 for r in records if r["t"] == 0)
-    terraced = sum(1 for r in records if r["t"] == 1)
-    apts = sum(1 for r in records if r["t"] == 2)
-    print(f"[build-livability] Wrote {HOUSES_OUT} ({len(records):,} homes: {villas:,} houses, {terraced:,} townhouses, {apts:,} apts, {HOUSES_OUT.stat().st_size/(1024*1024):.2f} MB)")
+
+
+def _read_houses_header() -> dict:
+    try:
+        data = json.loads(HOUSES_OUT.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
 
 
 def _current_house_count() -> int:
     try:
-        return int(json.loads(HOUSES_OUT.read_text(encoding="utf-8")).get("totalCount") or 0)
-    except (OSError, ValueError, TypeError, AttributeError):
+        return int(_read_houses_header().get("totalCount") or 0)
+    except (ValueError, TypeError):
         return 0
+
+
+def listings_switched_off() -> bool:
+    return bool(_read_houses_header().get("disabled"))
+
+
+def switch_listings_off() -> None:
+    _write_houses({"source": HOUSES_SOURCE, "disabled": True, "totalCount": 0, "houses": []})
+    print(
+        f"[build-livability] Listings switched off: {HOUSES_OUT.name} is now empty. "
+        "Refreshes skip it until `npm run data:listings:on`."
+    )
 
 
 def main():
     parser = argparse.ArgumentParser(description="Build Danish livability datasets for reach1s.")
     parser.add_argument("--houses-only", action="store_true", help="refresh only data/denmark-houses.json")
+    parser.add_argument(
+        "--listings",
+        choices=["on", "off"],
+        help="off: empty the listings file and keep refreshes from refilling it; on: fetch listings again",
+    )
     args = parser.parse_args()
 
     DATA_DIR.mkdir(parents=True, exist_ok=True)
-    if not args.houses_only:
+    if args.listings == "off":
+        switch_listings_off()
+        return
+    if args.listings is None and not args.houses_only:
         build_income_geojson()
         build_avoid_areas()
+    if args.listings is None and listings_switched_off():
+        print(
+            f"[build-livability] Listings are switched off; left {HOUSES_OUT.name} empty. "
+            "Run `npm run data:listings:on` to fetch them again."
+        )
+        return
     build_houses_json()
 
 
