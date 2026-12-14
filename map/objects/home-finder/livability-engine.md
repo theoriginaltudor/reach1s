@@ -3,7 +3,7 @@ type: object
 cluster: home-finder
 universe: live
 status: verified
-verified: 2026-12-07 @ 11b5269
+verified: 2026-12-14 @ 008d9d2
 entity: apps/home-finder/src/engine/livability.ts
 description: LivabilityEngine scores every reachable home and map cell for a LivabilityQuery; owns the "dream" count and the relaxed-results fallback
 ---
